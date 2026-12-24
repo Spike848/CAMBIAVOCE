@@ -1,0 +1,67 @@
+[package]
+name = "cambiavoce"
+version = "0.9.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "Unlicense"
+description = "Cambia la tua voce in tempo reale con modelli RVC e Beatrice, per Discord e i giochi"
+repository = "https://github.com/Spike848/CAMBIAVOCE"
+
+[[bin]]
+name = "Cambiavoce"
+path = "src/main.rs"
+
+[workspace]
+members = [".", "crates/backcord-iced-kit"]
+exclude = ["vendor"]
+resolver = "3"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+tracing = "0.1"
+
+[workspace.lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+backcord-iced-kit = { path = "crates/backcord-iced-kit" }
+iced = { version = "=0.14.0", default-features = false, features = ["x11", "wayland", "image-without-codecs", "advanced", "crisp", "tokio", "tiny-skia", "wgpu", "web-colors"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-22"] }
+cpal = "0.15"
+zip = { version = "0.6.6", default-features = false }
+half = "2"
+realfft = "3"
+rfd = "0.17"
+symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "mp3", "flac", "ogg", "vorbis", "aac", "isomp4"] }
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+# Draws the README's GIFs from the app's own window: see src/riprese.rs.
+iced_test = "=0.14.0"
+
+# iced 0.14's renderers and cosmic-text with BACKCORD's patches: each
+# folder's README.backcord.md says what changed.
+[patch.crates-io]
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
+iced_wgpu = { path = "vendor/iced_wgpu" }
+cosmic-text = { path = "vendor/cosmic-text" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "off"
+strip = true

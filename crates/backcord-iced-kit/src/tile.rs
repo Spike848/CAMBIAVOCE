@@ -1,0 +1,863 @@
+//! A video tile, the one piece the call's stage, its large tile full
+//! screen, the picture in picture and a DM's call are built of: what fills
+//! it (a frame, someone's picture, a note), the speaking ring over it, a
+//! name chip at its foot, things at its top corners, and controls that show
+//! while the pointer is on it.
+
+use iced::{
+    Alignment, Border, Color, Element, Length, Point, Size,
+    widget::{button, container, mouse_area, pin, row, stack, text, tooltip},
+};
+
+use crate::look::Look;
+use crate::{
+    controls::{self, lights},
+    fonts::BOLD,
+    icons::Icon,
+    style::rounded,
+    widgets::{Above, Hover},
+};
+
+/// The dark glass of a tile's chip and buttons over video (`#000000a6`).
+pub const GLASS: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0xa6 as f32 / 255.0,
+};
+/// The ground of a tile's name and activity pills, as Phoenix's: dark
+/// glass the tile's colour shows through (`#0000008c`).
+pub const PILL: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0x8c as f32 / 255.0,
+};
+/// The light grey of the marks in a name pill, as Phoenix's.
+pub const MARK: Color = Color::from_rgb8(0xdb, 0xde, 0xe1);
+/// The foot of the shade under a corner picture's title.
+pub const SHADE: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0xb0 as f32 / 255.0,
+};
+/// What a tile says over the black of a stream not yet showing, in every
+/// theme: the stage is black in all of them.
+pub const NOTE: Color = Color::from_rgb8(0xb5, 0xb8, 0xc1);
+/// A stream not watched and with no preview, as Discord draws it in every
+/// theme: its tile's grey ground, and Watch Stream's button over it, grey
+/// in a thin lighter edge, its words light.
+pub const STREAM_GROUND: Color = Color::from_rgb8(0x1e, 0x1f, 0x22);
+pub const WATCH: Color = Color::from_rgb8(0x2d, 0x2e, 0x31);
+pub const WATCH_LIT: Color = Color::from_rgb8(0x38, 0x39, 0x3d);
+pub const WATCH_EDGE: Color = Color::from_rgb8(0x3e, 0x3f, 0x43);
+pub const WATCH_INK: Color = Color::from_rgb8(0xdb, 0xde, 0xe1);
+/// A tile's corners, and how far its parts sit in from its edges.
+pub const RADIUS: f32 = 12.0;
+const INSET: f32 = 10.0;
+/// The speaking ring's width.
+const RING: f32 = 3.0;
+/// Every tile's id, for the tests.
+pub const TILE: &str = "call-tile";
+/// A pill's height, and a corner button's side.
+const CHIP: f32 = 30.0;
+/// The room LIVE takes after a name, with the gap before it.
+const LIVE_ROOM: f32 = 6.0 + 34.0;
+/// The corners of a pill, and of the "..." button.
+const CHIP_RADIUS: f32 = 8.0;
+pub const BUTTON: f32 = 32.0;
+
+/// A tile being built.
+pub struct Tile<'a, M> {
+    size: Size,
+    radius: f32,
+    ground: Option<Color>,
+    /// A ground running from its first colour at the top to its second at
+    /// the foot, over [`Self::ground`].
+    gradient: Option<(Color, Color)>,
+    content: Element<'a, M>,
+    /// The speaking ring's colours, top and foot (one colour twice).
+    ring: Option<(Color, Color)>,
+    /// Its glow drawn only within its bounds, [`Glows`] drawing the rest.
+    glow_within: bool,
+    chip: Option<Element<'a, M>>,
+    top_left: Option<Element<'a, M>>,
+    top_right: Vec<Element<'a, M>>,
+    bottom_right: Option<Element<'a, M>>,
+    hovered: Vec<Element<'a, M>>,
+    hover_kept: bool,
+    on_point: Option<(M, M)>,
+    on_press: Option<M>,
+    on_double: Option<M>,
+    on_right: Option<Box<dyn Fn(Point) -> M + 'a>>,
+}
+
+impl<'a, M: Clone + 'a> Tile<'a, M> {
+    /// A tile of `size` that `content` fills, on `ground` (none where the
+    /// content paints all of it, as a frame does).
+    pub fn new(size: Size, content: impl Into<Element<'a, M>>, ground: Option<Color>) -> Self {
+        Self {
+            size,
+            radius: RADIUS,
+            ground,
+            gradient: None,
+            content: content.into(),
+            ring: None,
+            glow_within: false,
+            chip: None,
+            top_left: None,
+            top_right: Vec::new(),
+            bottom_right: None,
+            hovered: Vec::new(),
+            hover_kept: false,
+            on_point: None,
+            on_press: None,
+            on_double: None,
+            on_right: None,
+        }
+    }
+
+    /// Square corners, as the large tile full screen has.
+    pub fn square(mut self) -> Self {
+        self.radius = 0.0;
+        self
+    }
+
+    /// A ground running from `top` down to `bottom`, as Phoenix fills the
+    /// tile of someone whose profile has a theme.
+    pub fn gradient(mut self, top: Color, bottom: Color) -> Self {
+        self.gradient = Some((top, bottom));
+        self
+    }
+
+    /// The ring of someone speaking, in `color`.
+    pub fn ring(mut self, color: Option<Color>) -> Self {
+        self.ring = color.map(|color| (color, color));
+        self
+    }
+
+    /// The ring of someone speaking running from `top` down to `bottom`
+    /// round the tile ([`Ring`]), and its glow in the two.
+    pub fn ring_gradient(mut self, colours: Option<(Color, Color)>) -> Self {
+        self.ring = colours;
+        self
+    }
+
+    /// Its glow drawn only within its bounds, round its corners: what it's
+    /// laid out among draws the rest above the tiles beside it
+    /// ([`Glows`]), so they don't cover it and it fades out over them.
+    pub fn glow_within(mut self) -> Self {
+        self.glow_within = true;
+        self
+    }
+
+    /// The pills at its bottom left: their name and marks ([`chip`]), and
+    /// what they're playing ([`activity`]).
+    pub fn chip(mut self, chip: Element<'a, M>) -> Self {
+        self.chip = Some(chip);
+        self
+    }
+
+    pub fn top_left(mut self, badge: Element<'a, M>) -> Self {
+        self.top_left = Some(badge);
+        self
+    }
+
+    /// Something at its top right, after those before it.
+    pub fn top_right(mut self, corner: Element<'a, M>) -> Self {
+        self.top_right.push(corner);
+        self
+    }
+
+    /// Something at its bottom right, as the large tile's full screen.
+    pub fn bottom_right(mut self, corner: Element<'a, M>) -> Self {
+        self.bottom_right = Some(corner);
+        self
+    }
+
+    /// What it says as the pointer comes onto it and leaves, where what
+    /// shows over it moves with the pointer (a stage tile's stop shifts its
+    /// viewers aside).
+    pub fn on_point(mut self, enter: M, exit: M) -> Self {
+        self.on_point = Some((enter, exit));
+        self
+    }
+
+    /// What shows over it while the pointer is on it, filling it, or
+    /// always while `kept`.
+    pub fn hovered(mut self, over: Element<'a, M>, kept: bool) -> Self {
+        self.hovered.push(over);
+        self.hover_kept |= kept;
+        self
+    }
+
+    pub fn on_press(mut self, message: M) -> Self {
+        self.on_press = Some(message);
+        self
+    }
+
+    pub fn on_double(mut self, message: M) -> Self {
+        self.on_double = Some(message);
+        self
+    }
+
+    /// A right click on it, where in the window.
+    pub fn on_right(mut self, message: impl Fn(Point) -> M + 'a) -> Self {
+        self.on_right = Some(Box::new(message));
+        self
+    }
+}
+
+impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
+    fn from(tile: Tile<'a, M>) -> Self {
+        let Size { width, height } = tile.size;
+        let radius = tile.radius;
+        let ground: Option<iced::Background> = match tile.gradient {
+            Some((top, bottom)) => Some(
+                iced::gradient::Linear::new(iced::Degrees(180.0))
+                    .add_stop(0.0, top)
+                    .add_stop(1.0, bottom)
+                    .into(),
+            ),
+            None => tile.ground.map(Into::into),
+        };
+        // Speaking, the tile glows in its ring's colours around its edge.
+        let glows = tile
+            .ring
+            .map(|(top, bottom)| crate::style::glows(top, bottom, width.min(height)))
+            .unwrap_or_default();
+        // The ring is there, unseen, while they're quiet, so what follows it
+        // keeps its place as they start and stop speaking.
+        let mut over = stack![Ring::new(RING, radius, tile.ring)]
+            .width(width)
+            .height(height);
+        if let Some(chip) = tile.chip {
+            over = over.push(
+                pin(container(chip)
+                    .width(Length::Shrink)
+                    .max_width((width - 2.0 * INSET).max(0.0)))
+                .x(INSET)
+                .y(height - CHIP - INSET),
+            );
+        }
+        if let Some(badge) = tile.top_left {
+            over = over.push(pin(badge).x(INSET).y(INSET));
+        }
+        if !tile.top_right.is_empty() {
+            over = over.push(
+                container(row(tile.top_right).spacing(8).align_y(Alignment::Center))
+                    .padding(INSET)
+                    .align_right(width),
+            );
+        }
+        if let Some(corner) = tile.bottom_right {
+            over = over.push(
+                container(corner)
+                    .padding(INSET)
+                    .width(width)
+                    .height(height)
+                    .align_x(Alignment::End)
+                    .align_y(Alignment::End),
+            );
+        }
+        let face = container(stack![tile.content, Above::new(over, 0.0)])
+            .id(iced::widget::Id::new(TILE))
+            .width(width)
+            .height(height)
+            .clip(true)
+            .style(move |_| container::Style {
+                background: ground,
+                border: Border::default().rounded(radius),
+                ..Default::default()
+            });
+        // The glow goes under the tile, which covers it: the GPU renderer
+        // draws no shadow under a gradient, as a themed tile's ground is.
+        // It's there whether they speak or not: their voice comes and goes
+        // many times a second, and a widget put in and taken out each time
+        // changed the tile's shape, so everything in it was made again (its
+        // state lost) at every turn.
+        let glow = Glow {
+            shadows: glows,
+            radius,
+            within: tile.glow_within,
+        };
+        let face = stack![glow, face].width(width).height(height);
+        let mut area = mouse_area(face);
+        if let Some(press) = tile.on_press {
+            area = area.on_press(press);
+        }
+        if let Some(double) = tile.on_double {
+            area = area.on_double_click(double);
+        }
+        if let Some((enter, exit)) = tile.on_point {
+            area = area.on_enter(enter).on_exit(exit);
+        }
+        let area: Element<'a, M> = match tile.on_right {
+            Some(right) => crate::widgets::RightPress::new(area, right).into(),
+            None => area.into(),
+        };
+        if tile.hovered.is_empty() {
+            return area;
+        }
+        let over = stack(tile.hovered).width(width).height(height);
+        Hover::new(area, over).kept(tile.hover_kept).into()
+    }
+}
+
+/// A speaking ring `width` px wide over the edge of what it's stacked on,
+/// its corners `radius` round, filling it: one colour, or running from a
+/// top colour down to a foot one. Iced's borders are one colour, so a
+/// gradient ring is drawn as its straight sides filled with the gradient
+/// and its rounded top and foot in thin bands, each cut to its height and
+/// in the colour there. Quiet (no colours) it draws nothing but keeps its
+/// place. It takes no event.
+pub struct Ring {
+    width: f32,
+    radius: f32,
+    colours: Option<(Color, Color)>,
+}
+
+impl Ring {
+    pub fn new(width: f32, radius: f32, colours: Option<(Color, Color)>) -> Self {
+        Self {
+            width,
+            radius,
+            colours,
+        }
+    }
+}
+
+/// The height of the bands a gradient ring's rounded ends are drawn in.
+const BAND: f32 = 3.0;
+
+impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        _viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::{Renderer as _, renderer::Quad};
+        let Some((top, bottom)) = self.colours else {
+            return;
+        };
+        let bounds = layout.bounds();
+        let ring = |renderer: &mut iced::Renderer, color: Color| {
+            renderer.fill_quad(
+                Quad {
+                    bounds,
+                    border: Border {
+                        color,
+                        width: self.width,
+                        radius: self.radius.into(),
+                    },
+                    ..Default::default()
+                },
+                Color::TRANSPARENT,
+            );
+        };
+        if top == bottom {
+            ring(renderer, top);
+            return;
+        }
+        // The colour `y` px down.
+        let at = |y: f32| {
+            let t = ((y - bounds.y) / bounds.height).clamp(0.0, 1.0);
+            let mix = |a: f32, b: f32| a + (b - a) * t;
+            Color {
+                r: mix(top.r, bottom.r),
+                g: mix(top.g, bottom.g),
+                b: mix(top.b, bottom.b),
+                a: mix(top.a, bottom.a),
+            }
+        };
+        let end = self
+            .radius
+            .min(bounds.width / 2.0)
+            .min(bounds.height / 2.0)
+            .max(self.width.min(bounds.height / 2.0));
+        let bands = (end / BAND).ceil().max(1.0);
+        let step = end / bands;
+        for from in [bounds.y, bounds.y + bounds.height - end] {
+            for band in 0..bands as u32 {
+                let y = from + band as f32 * step;
+                let cut = iced::Rectangle {
+                    y,
+                    height: step,
+                    ..bounds
+                };
+                renderer.with_layer(cut, |renderer| ring(renderer, at(y + step / 2.0)));
+            }
+        }
+        let side = bounds.height - 2.0 * end;
+        if side > 0.0 {
+            let (y, upper, lower) = (
+                bounds.y + end,
+                at(bounds.y + end),
+                at(bounds.y + bounds.height - end),
+            );
+            for x in [bounds.x, bounds.x + bounds.width - self.width] {
+                crate::widgets::gradient_quad(
+                    renderer,
+                    iced::Rectangle {
+                        x,
+                        y,
+                        width: self.width,
+                        height: side,
+                    },
+                    0.0,
+                    180.0,
+                    &[(0.0, upper), (1.0, lower)],
+                );
+            }
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Ring> for Element<'a, M> {
+    fn from(ring: Ring) -> Self {
+        Element::new(ring)
+    }
+}
+
+/// The glow of a speaking tile's ring, under it: a shadow per colour, the
+/// top's lifted and the foot's lowered ([`crate::style::glows`]), drawn
+/// round plain boxes of the tile's size, all of it or only within the
+/// tile (round its corners), [`Glows`] drawing the rest. It takes no
+/// event.
+struct Glow {
+    shadows: [iced::Shadow; 2],
+    radius: f32,
+    within: bool,
+}
+
+/// Draws `shadows` round a plain box of `bounds` with its corners
+/// `radius` round.
+fn shadows(
+    renderer: &mut iced::Renderer,
+    bounds: iced::Rectangle,
+    radius: f32,
+    shadows: &[iced::Shadow],
+) {
+    use iced::advanced::{Renderer as _, renderer::Quad};
+    for &shadow in shadows.iter().filter(|shadow| shadow.color.a > 0.0) {
+        renderer.fill_quad(
+            Quad {
+                bounds,
+                border: Border::default().rounded(radius),
+                shadow,
+                ..Default::default()
+            },
+            Color::TRANSPARENT,
+        );
+    }
+}
+
+impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glow {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        if crate::style::glow_reach(&self.shadows) <= 0.0 {
+            return;
+        }
+        let bounds = layout.bounds();
+        if !self.within {
+            shadows(renderer, bounds, self.radius, &self.shadows);
+        } else if let Some(within) = bounds.intersection(viewport) {
+            renderer.with_layer(within, |renderer| {
+                shadows(renderer, bounds, self.radius, &self.shadows);
+            });
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Glow> for Element<'a, M> {
+    fn from(glow: Glow) -> Self {
+        Element::new(glow)
+    }
+}
+
+/// The glows of the speaking tiles laid out with it, above them all, as
+/// a layer over the stage: each outside its tile only (the tile draws it
+/// within, round its corners: [`Tile::glow_within`]), so it fades out
+/// over the tiles beside it rather than being cut where they begin. Each
+/// moves with its tile as it glides to a new place
+/// ([`crate::widgets::tile_motion::glide`]). It fills what it's in and
+/// takes no event.
+#[derive(Default)]
+pub struct Glows {
+    lit: Vec<Lit>,
+}
+
+/// A speaking tile's place in [`Glows`] and its ring's colours.
+struct Lit {
+    bounds: iced::Rectangle,
+    radius: f32,
+    ring: (Color, Color),
+    from: iced::Vector,
+    since: std::time::Instant,
+}
+
+impl Glows {
+    /// The glow of the tile at `bounds` (from the layer's top left), its
+    /// corners `radius` round, ringed in `ring` (top and foot), gliding
+    /// `from` an offset `since` as the tile does.
+    pub fn push(
+        &mut self,
+        bounds: iced::Rectangle,
+        radius: f32,
+        ring: (Color, Color),
+        from: iced::Vector,
+        since: std::time::Instant,
+    ) {
+        self.lit.push(Lit {
+            bounds,
+            radius,
+            ring,
+            from,
+            since,
+        });
+    }
+}
+
+impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        let origin = layout.bounds().position();
+        let now = std::time::Instant::now();
+        for lit in &self.lit {
+            let (top, bottom) = lit.ring;
+            let size = lit.bounds.width.min(lit.bounds.height);
+            let glows = crate::style::glows(top, bottom, size);
+            let reach = crate::style::glow_reach(&glows);
+            if reach <= 0.0 {
+                continue;
+            }
+            let off = crate::widgets::tile_motion::glided(lit.from, lit.since, now);
+            let bounds = lit.bounds + (origin - iced::Point::ORIGIN) + off;
+            let iced::Rectangle {
+                x,
+                y,
+                width,
+                height,
+            } = bounds;
+            // The bands round the tile, each edge shared with the tile's
+            // own or the next band's, so none is drawn twice or missed.
+            let bands = [
+                iced::Rectangle::new(
+                    iced::Point::new(x - reach, y - reach),
+                    Size::new(width + 2.0 * reach, reach),
+                ),
+                iced::Rectangle::new(
+                    iced::Point::new(x - reach, y + height),
+                    Size::new(width + 2.0 * reach, reach),
+                ),
+                iced::Rectangle::new(iced::Point::new(x - reach, y), Size::new(reach, height)),
+                iced::Rectangle::new(iced::Point::new(x + width, y), Size::new(reach, height)),
+            ];
+            for band in bands {
+                if let Some(band) = band.intersection(viewport) {
+                    renderer.with_layer(band, |renderer| {
+                        shadows(renderer, bounds, lit.radius, &glows);
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl<'a, M: 'a> From<Glows> for Element<'a, M> {
+    fn from(glows: Glows) -> Self {
+        Element::new(glows)
+    }
+}
+
+/// A tile's name at its foot, as Phoenix's: a pill of dark glass as wide
+/// as what it says, its marks (muted, deafened, on a phone...), each with
+/// its tooltip when it has one, before the
+/// name in white in `font` (their display name style's, else the usual
+/// one), LIVE while it's a stream, and a note of what may be wrong in the
+/// accent.
+pub fn chip<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    marks: Vec<(Icon, Color, Option<&'a str>)>,
+    name: impl Into<std::borrow::Cow<'a, str>>,
+    font: iced::Font,
+    live: bool,
+    note: Option<&'a str>,
+) -> Element<'a, M> {
+    tinted_chip(look, marks, name, font, live, note, None)
+}
+
+/// [`chip`] with the name in `ink` (a role's colour), white without.
+pub fn tinted_chip<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    marks: Vec<(Icon, Color, Option<&'a str>)>,
+    name: impl Into<std::borrow::Cow<'a, str>>,
+    font: iced::Font,
+    live: bool,
+    note: Option<&'a str>,
+    ink: Option<Color>,
+) -> Element<'a, M> {
+    let theme = look.theme;
+    let mut face = row![]
+        .spacing(6)
+        .width(Length::Shrink)
+        .align_y(Alignment::Center);
+    for (icon, ink, tip) in marks {
+        let glyph = look.glyph(icon, 16, ink);
+        face = match tip {
+            Some(label) => face
+                .push(tooltip(glyph, controls::tip(theme, label), tooltip::Position::Top).gap(4)),
+            None => face.push(glyph),
+        };
+    }
+    // Cut with "…" where the tile is too narrow for it: the row, as wide
+    // as what it holds, lays its parts out in order, so the name leaves
+    // LIVE and the note their room (the note's guessed from its length),
+    // and it's as wide as its text, so they follow it. Its glyphs from
+    // other fonts sit on its baseline (`Elide`), and the pill cuts what
+    // hangs below its foot.
+    let reserve = if live { LIVE_ROOM } else { 0.0 }
+        + note.map_or(0.0, |note| 6.0 + 8.0 * note.chars().count() as f32);
+    face = face.push(
+        crate::elide::elide(name)
+            .size(14)
+            .font(font)
+            .color(ink.unwrap_or(Color::WHITE))
+            .reserve(reserve),
+    );
+    if live {
+        face = face.push(controls::live_pill(theme, None));
+    }
+    if let Some(note) = note {
+        face = face.push(
+            text(note)
+                .size(14)
+                .color(theme.accent)
+                .wrapping(text::Wrapping::None),
+        );
+    }
+    on_glass(face.into())
+}
+
+/// What someone is playing, in a pill of its own beside their name, as
+/// Phoenix's: the game's icon, when it has one, and its name.
+pub fn activity<'a, M: Clone + 'a>(icon: Option<Element<'a, M>>, name: &'a str) -> Element<'a, M> {
+    let mut face = row![]
+        .spacing(6)
+        .width(Length::Shrink)
+        .align_y(Alignment::Center);
+    if let Some(icon) = icon {
+        face = face.push(icon);
+    }
+    face = face.push(crate::elide::elide(name).size(14).color(Color::WHITE));
+    on_glass(face.into())
+}
+
+/// A pill of dark glass, as wide as `face`, which takes the tile's
+/// colour or picture through it: readable on a light one.
+fn on_glass<'a, M: Clone + 'a>(face: Element<'a, M>) -> Element<'a, M> {
+    container(face)
+        .padding([0, 8])
+        .width(Length::Shrink)
+        .height(CHIP)
+        .align_y(Alignment::Center)
+        .clip(true)
+        .style(|_| rounded(PILL, CHIP_RADIUS))
+        .into()
+}
+
+/// The "..." at a tile's bottom right while the pointer is on it, as
+/// Phoenix's: a square of glass with rounded corners, a faint edge, which
+/// opens the person's menu.
+pub fn more_button<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    label: &'static str,
+    message: M,
+) -> Element<'a, M> {
+    let theme = look.theme;
+    let lit = crate::theme::mix(GLASS, theme.overlay, 0.9);
+    let edge = Color {
+        a: 0.12,
+        ..Color::WHITE
+    };
+    let face = button(look.glyph(Icon::Ellipsis, 20, Color::WHITE).boxed(BUTTON))
+        .padding(0)
+        .width(BUTTON)
+        .height(BUTTON)
+        .on_press(message)
+        .style(move |_, status| button::Style {
+            background: Some(if lights(status) { lit } else { GLASS }.into()),
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: CHIP_RADIUS.into(),
+            },
+            ..Default::default()
+        });
+    tooltip(face, controls::tip(theme, label), tooltip::Position::Top)
+        .gap(6)
+        .into()
+}
+
+/// A round button over video, as the tiles' and the picture in picture's
+/// `IconButton`s: 32 px of glass, its icon in white, its label in a
+/// tooltip.
+pub fn glass_button<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    icon: Icon,
+    label: &'static str,
+    message: M,
+) -> Element<'a, M> {
+    let theme = look.theme;
+    let lit = crate::theme::mix(GLASS, theme.overlay, 0.9);
+    let face = button(look.glyph(icon, 20, Color::WHITE).boxed(BUTTON))
+        .padding(0)
+        .width(BUTTON)
+        .height(BUTTON)
+        .on_press(message)
+        .style(move |_, status| button::Style {
+            background: Some(if lights(status) { lit } else { GLASS }.into()),
+            border: Border::default().rounded(BUTTON / 2.0),
+            ..Default::default()
+        });
+    tooltip(face, controls::tip(theme, label), tooltip::Position::Top)
+        .gap(6)
+        .into()
+}
+
+/// A pill on a tile, as "Watch stream" (in the danger colour) and
+/// "Starting camera..." (on glass).
+pub fn pill<'a, M: Clone + 'a>(label: &'a str, ground: Color, ink: Color) -> Element<'a, M> {
+    container(text(label).size(14).font(BOLD).color(ink))
+        .padding([0, 10])
+        .height(26)
+        .align_y(Alignment::Center)
+        .style(move |_| rounded(ground, 13))
+        .into()
+}
+
+/// A note in the middle of a black tile, under an icon, as a stream not yet
+/// showing says what it waits for.
+pub fn note<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    icon: Option<Icon>,
+    words: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    let mut column = iced::widget::column![]
+        .spacing(10)
+        .align_x(Alignment::Center);
+    if let Some(icon) = icon {
+        column = column.push(look.glyph(icon, 30, NOTE));
+    }
+    column = column.push(text(words).size(14).color(NOTE).align_x(Alignment::Center));
+    container(column)
+        .padding([0, 16])
+        .center(Length::Fill)
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::advanced::widget::Tree;
+    use iced::widget::Space;
+
+    /// A tree's shape: each widget's kind of state and what it holds.
+    fn shape(tree: &Tree) -> String {
+        let inner: Vec<String> = tree.children.iter().map(shape).collect();
+        format!("{:?}[{}]", tree.tag, inner.join(","))
+    }
+
+    fn themed(speaking: bool) -> String {
+        let tile: Element<'static, ()> = Tile::new(Size::new(320.0, 180.0), Space::new(), None)
+            .gradient(Color::from_rgb8(0xfe, 0x26, 0x00), Color::BLACK)
+            .ring(speaking.then_some(Color::from_rgb8(0x23, 0xa5, 0x5a)))
+            .into();
+        shape(&Tree::new(&tile))
+    }
+
+    fn lit(speaking: bool) -> String {
+        let ring = (
+            Color::from_rgb8(0xff, 0x40, 0x40),
+            Color::from_rgb8(0x40, 0x40, 0xff),
+        );
+        let tile: Element<'static, ()> = Tile::new(Size::new(320.0, 180.0), Space::new(), None)
+            .gradient(Color::from_rgb8(0xfe, 0x26, 0x00), Color::BLACK)
+            .ring_gradient(speaking.then_some(ring))
+            .into();
+        shape(&Tree::new(&tile))
+    }
+
+    /// A themed tile keeps its shape as its person starts and stops
+    /// speaking, many times a second: only its ring and glow change, and
+    /// what it holds keeps its state.
+    #[test]
+    fn a_themed_tile_keeps_its_shape_as_they_speak_and_stop() {
+        assert_eq!(themed(true), themed(false));
+        assert_eq!(lit(true), lit(false), "a ring in two colours too");
+        assert_eq!(themed(true), lit(true));
+    }
+}

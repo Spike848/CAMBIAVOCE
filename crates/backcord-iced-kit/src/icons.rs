@@ -1,0 +1,1038 @@
+//! The client's icons, from the kit's `icons/`, and the pictures drawn of
+//! them: each at a size and colour drawn once and kept until the window
+//! goes or the theme changes.
+
+use std::{cell::RefCell, collections::HashMap, time::Duration};
+
+use iced::advanced::image::Handle;
+
+use crate::canvas::{self, handle};
+
+/// Icons drawn, by icon, size and colour; [`Look`](crate::look::Look)
+/// draws from it.
+#[derive(Default)]
+pub struct Icons {
+    drawn: RefCell<HashMap<Drawn, Handle>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Drawn {
+    /// In one colour.
+    Coloured(Icon, u32, u32),
+    /// In one colour, as the frame of its hover's play that's the number's
+    /// of [`FRAMES`].
+    Frame(Icon, u32, u32, u8),
+    /// In its own colours, such as the verified badge's green and white.
+    Own(Icon, u32),
+    /// Its neon halo, in one colour, at a level from 1 to 10 ([`halo`]).
+    Halo(Icon, u32, u32, u8),
+}
+
+impl Icons {
+    /// `icon` at `size` in `rgb`, drawn once.
+    pub fn coloured(&self, icon: Icon, size: u32, rgb: u32) -> Handle {
+        self.get(Drawn::Coloured(icon, size, rgb))
+    }
+
+    /// `icon` at `size` in its own colours, drawn once.
+    pub fn own(&self, icon: Icon, size: u32) -> Handle {
+        self.get(Drawn::Own(icon, size))
+    }
+
+    /// The soft neon halo of `icon` at `size` in `rgb`, at `level` from 1
+    /// to 10, drawn once, and how far it reaches out past the icon each
+    /// side ([`halo_pad`]).
+    pub fn halo(&self, icon: Icon, size: u32, rgb: u32, level: u8) -> (Handle, f32) {
+        let level = level.clamp(1, 10);
+        (
+            self.get(Drawn::Halo(icon, size, rgb, level)),
+            halo_pad(size) as f32,
+        )
+    }
+
+    /// The frames of `icon`'s hover play at `size` in `rgb`, each drawn
+    /// once, and how long it plays; none for an icon that doesn't play.
+    pub fn frames(&self, icon: Icon, size: u32, rgb: u32) -> Option<(Vec<Handle>, Duration)> {
+        let play = icon.play()?;
+        let frames = (0..FRAMES)
+            .map(|frame| self.get(Drawn::Frame(icon, size, rgb, frame)))
+            .collect();
+        Some((frames, play.length()))
+    }
+
+    fn get(&self, drawn: Drawn) -> Handle {
+        if let Some(handle) = self.drawn.borrow().get(&drawn) {
+            return handle.clone();
+        }
+        let canvas = match drawn {
+            Drawn::Coloured(icon, size, rgb) => canvas::svg_icon(icon.drawing(), size, rgb),
+            Drawn::Frame(icon, size, rgb, frame) => {
+                let svg = icon.drawing();
+                let svg = match icon.play() {
+                    Some(play) => {
+                        framed(svg, &play.transform(f32::from(frame) / f32::from(FRAMES)))
+                    }
+                    None => svg.to_owned(),
+                };
+                canvas::svg_icon(&svg, size, rgb)
+            }
+            Drawn::Own(icon, size) => canvas::svg_drawn(icon.drawing(), size),
+            Drawn::Halo(icon, size, rgb, level) => halo(icon.drawing(), size, rgb, level),
+        };
+        let handle = handle(canvas);
+        self.drawn.borrow_mut().insert(drawn, handle.clone());
+        handle
+    }
+
+    /// Lets go of every icon drawn: the window went, or the theme changed.
+    pub fn forget(&self) {
+        self.drawn.borrow_mut().clear();
+    }
+
+    /// Whether it holds no icon: the window let them go.
+    pub fn is_empty(&self) -> bool {
+        self.drawn.borrow().is_empty()
+    }
+}
+
+/// The icons the client draws, from the kit's `icons/`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Icon {
+    /// A linked service's logo, as Discord shows connections.
+    Brand(Brand),
+    /// The Dynamic Island's player: like, and skipping back and on.
+    Heart,
+    HeartFilled,
+    SkipBack,
+    SkipForward,
+    /// A video's ten seconds back and ahead.
+    Rewind,
+    SkipAhead,
+    SmilePlus,
+    Smile,
+    Pencil,
+    Reply,
+    Copy,
+    TextSelect,
+    Trash,
+    Thread,
+    Bell,
+    Pin,
+    /// Discord's bookmark, outlined and filled.
+    Bookmark,
+    BookmarkFilled,
+    /// Discord's Flag, its Report Message and Report User rows.
+    Flag,
+    /// Discord's Filter, the inbox Mentions' filters.
+    Filter,
+    /// Discord's Camera, Save Screenshot's button.
+    Camera,
+    /// Discord's Quests, the rail's Quests, and its Orbs, a reward's.
+    Quests,
+    Orbs,
+    Users,
+    X,
+    Scissors,
+    Paste,
+    Plus,
+    Crown,
+    Gamepad,
+    /// The gamepad struck through: Game Activity Toggle's, the game not
+    /// shared.
+    GamepadOff,
+    /// A calendar page with a clock at its corner: Send Timestamps' button.
+    Timestamp,
+    /// Where someone is online: the desktop app, a phone, the web, a VR
+    /// headset (a console is [`Icon::Gamepad`]).
+    Monitor,
+    Smartphone,
+    Globe,
+    VrHeadset,
+    Music,
+    Tv,
+    Video,
+    Trophy,
+    Logo,
+    TriangleAlert,
+    Check,
+    /// A checkbox's tick: [`Icon::Check`] drawn bolder, so it still
+    /// reads at the 12 px a ticked box shows it at.
+    Tick,
+    Lock,
+    Folder,
+    Speaker,
+    ChevronDown,
+    /// The chevron turned over, as an open menu's.
+    ChevronUp,
+    ChevronRight,
+    UserPlus,
+    Calendar,
+    /// A solid calendar, the Events row's.
+    CalendarFilled,
+    /// A speech bubble with a check at its corner: the unread banner's mark
+    /// as read.
+    MarkRead,
+    /// The point of the "NEW" tag's left end, in the top left 7 px of its
+    /// 13 px square.
+    NoticeNotch,
+    SquarePen,
+    Inbox,
+    Hash,
+    HashLock,
+    HashWarning,
+    Voice,
+    VoiceLock,
+    VoiceWarning,
+    Forum,
+    ForumLock,
+    ForumWarning,
+    Announcement,
+    AnnouncementLock,
+    AnnouncementWarning,
+    Media,
+    MediaLock,
+    MediaWarning,
+    Stage,
+    StageLock,
+    Rules,
+    Dm,
+    Phone,
+    Mic,
+    MicOff,
+    Keyboard,
+    Headphones,
+    HeadphoneOff,
+    Settings,
+    Community,
+    Verified,
+    /// A scalloped badge, which holds a server's boost level.
+    Scallop,
+    /// The note's filled info disc, the friends' kebab and the new group
+    /// DM, which Discord draws in these shapes.
+    CircleInfoFilled,
+    EllipsisVertical,
+    MessageCirclePlus,
+    UserCheck,
+    /// The title bar's minimize, maximize, restore and close, drawn in 1 px
+    /// strokes in a 10 px square, as Discord's Windows frame draws them.
+    CaptionMin,
+    CaptionMax,
+    CaptionRestore,
+    CaptionClose,
+    Id,
+    History,
+    Forward,
+    BellOff,
+    User,
+    Ellipsis,
+    ChartBar,
+    Search,
+    /// Up and down arrows: a Sort menu.
+    ArrowsUpDown,
+    ForumPost,
+    /// The curve from a reply's line down to its avatar, in the top 13
+    /// of its 33 px square.
+    ReplySpine,
+    File,
+    Download,
+    /// A filled triangle, the mark over a video's poster.
+    PlayMark,
+    Play,
+    Pause,
+    Volume,
+    /// The speaker with one wave: a low volume.
+    VolumeLow,
+    VolumeOff,
+    Link,
+    Chain,
+    Eye,
+    EyeOff,
+    Gif,
+    Sticker,
+    Star,
+    StarFilled,
+    Clock,
+    MessageCircle,
+    /// Discord's speech bubble, filled: the call's Show Chat.
+    Chat,
+    PinOff,
+    CircleStop,
+    CirclePlus,
+    TrendingUp,
+    /// Discord's plain plus, the composer's.
+    Add,
+    ChevronLeft,
+    /// An empty box, an unticked choice's.
+    Square,
+    Gem,
+    Hand,
+    Discord,
+    PhoneOff,
+    ScreenShare,
+    ScreenShareOff,
+    Soundboard,
+    VideoOff,
+    Maximize,
+    Minimize,
+    SignalHigh,
+    SignalMedium,
+    SignalLow,
+    NoiseBars,
+    NoiseBarsOff,
+    Palette,
+    /// A person sitting cross-legged, meditating: Focus Mode's button.
+    Meditate,
+    Help,
+    /// The rail's Explore servers: a globe, or Phoenix's compass.
+    Explore,
+    /// The window's own title bar: back and forward, minimize, restore.
+    ArrowLeft,
+    ArrowRight,
+    Minus,
+    /// The picture viewer's zoom.
+    ZoomIn,
+    ZoomOut,
+    Restore,
+    Refresh,
+    LogOut,
+    UserPen,
+    Ban,
+    GitHub,
+    Image,
+    Shop,
+    Brush,
+    Pen,
+    ChevronsRight,
+    Shield,
+    Gavel,
+    StickyNote,
+    Slash,
+    Send,
+    Eyedropper,
+    Moon,
+    Sun,
+    AtSign,
+    UserMinus,
+    UserX,
+    FolderPlus,
+    CopyPlus,
+    /// Save Clip: Discord's clapperboard.
+    Clips,
+    /// An attachment's page, in its own colours, by the kind of file:
+    /// drawn for BACKCORD (a page with its corner folded and a mark of the
+    /// kind), after the shape Discord gives attachments.
+    FileArchive,
+    FileAudio,
+    FileCode,
+    FileDocument,
+    FileImage,
+    FilePdf,
+    FileSpreadsheet,
+    FileUnknown,
+    FileVideo,
+}
+
+impl Icon {
+    /// Its drawing, in every theme: Discord's own for the call's buttons,
+    /// Phoenix's where it redraws it, else BACKCORD's.
+    fn drawing(self) -> &'static str {
+        self.discord()
+            .or_else(|| self.phoenix())
+            .unwrap_or_else(|| self.svg())
+    }
+
+    /// Discord's own drawing of a button's icon, from `icons/discord/`,
+    /// taken from Discord Phoenix's executable (see
+    /// `icons/discord/README.md`).
+    fn discord(self) -> Option<&'static str> {
+        macro_rules! discord {
+            ($file:literal) => {
+                include_str!(concat!("../icons/discord/", $file))
+            };
+        }
+        Some(match self {
+            Icon::Mic => discord!("microphone.svg"),
+            Icon::MicOff => discord!("microphone-slash.svg"),
+            Icon::Headphones => discord!("headphones.svg"),
+            Icon::HeadphoneOff => discord!("headphones-slash.svg"),
+            Icon::Video => discord!("video.svg"),
+            Icon::VideoOff => discord!("video-slash.svg"),
+            Icon::ScreenShare => discord!("screen-arrow.svg"),
+            Icon::ScreenShareOff => discord!("screen-x.svg"),
+            Icon::PhoneOff => discord!("phone-hang-up.svg"),
+            Icon::Soundboard => discord!("soundboard.svg"),
+            Icon::Ellipsis => discord!("more-horizontal.svg"),
+            Icon::EllipsisVertical => discord!("more-vertical.svg"),
+            Icon::Maximize => discord!("fullscreen-enter.svg"),
+            Icon::Minimize => discord!("fullscreen-exit.svg"),
+            Icon::Eye => discord!("eye.svg"),
+            Icon::EyeOff => discord!("eye-slash.svg"),
+            Icon::Settings => discord!("settings.svg"),
+            Icon::Chat => discord!("chat.svg"),
+            Icon::Flag => discord!("flag.svg"),
+            Icon::ZoomIn => discord!("magnifying-glass-plus.svg"),
+            Icon::ZoomOut => discord!("magnifying-glass-minus.svg"),
+            Icon::Clips => discord!("clips.svg"),
+            Icon::Rewind => discord!("skip-backward.svg"),
+            Icon::SkipAhead => discord!("skip-forward.svg"),
+            _ => return None,
+        })
+    }
+
+    /// Phoenix's drawing of it, from `icons/phoenix/`: drawn for BACKCORD
+    /// in the manner of Discord's Phoenix client (filled shapes, round
+    /// ends), none of Discord's own.
+    fn phoenix(self) -> Option<&'static str> {
+        macro_rules! phoenix {
+            ($file:literal) => {
+                include_str!(concat!("../icons/phoenix/", $file))
+            };
+        }
+        Some(match self {
+            Icon::Hash => phoenix!("hash.svg"),
+            Icon::HashLock => phoenix!("hash-lock.svg"),
+            Icon::HashWarning => phoenix!("hash-warning.svg"),
+            Icon::Users => phoenix!("users.svg"),
+            Icon::ScreenShare => phoenix!("screen-share.svg"),
+            Icon::Soundboard => phoenix!("soundboard.svg"),
+            Icon::SignalHigh => phoenix!("signal-high.svg"),
+            Icon::SignalMedium => phoenix!("signal-medium.svg"),
+            Icon::SignalLow => phoenix!("signal-low.svg"),
+            Icon::Explore => phoenix!("explore.svg"),
+            Icon::Stage => phoenix!("stage.svg"),
+            _ => return None,
+        })
+    }
+
+    /// How it moves as the pointer comes onto it with Phoenix animations
+    /// on, as the call's buttons do in Phoenix; none for one that keeps
+    /// still.
+    pub fn play(self) -> Option<Play> {
+        Some(match self {
+            Icon::PhoneOff => Play::Wiggle,
+            Icon::NoiseBars => Play::Squash,
+            Icon::Soundboard => Play::Tilt,
+            Icon::ScreenShare => Play::Pop,
+            _ => return None,
+        })
+    }
+
+    fn svg(self) -> &'static str {
+        macro_rules! icon {
+            ($file:literal) => {
+                include_str!(concat!("../icons/", $file))
+            };
+        }
+        match self {
+            Icon::Brand(brand) => brand.svg(),
+            Icon::Meditate => icon!("meditate.svg"),
+            Icon::Heart => icon!("heart.svg"),
+            Icon::HeartFilled => icon!("heart-filled.svg"),
+            Icon::SkipBack | Icon::Rewind => icon!("skip-back.svg"),
+            Icon::SkipForward | Icon::SkipAhead => icon!("skip-forward.svg"),
+            Icon::History => icon!("history.svg"),
+            Icon::File => icon!("file.svg"),
+            Icon::Download => icon!("download.svg"),
+            Icon::PlayMark => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M2 0 L20 10 L2 20 Z" fill="currentColor" /></svg>"#
+            }
+            Icon::Play => icon!("play.svg"),
+            Icon::Pause => icon!("pause.svg"),
+            Icon::Volume => icon!("volume-2.svg"),
+            Icon::VolumeLow => icon!("volume-1.svg"),
+            Icon::VolumeOff => icon!("volume-x.svg"),
+            Icon::Link => icon!("external-link.svg"),
+            Icon::Chain => icon!("link.svg"),
+            Icon::Eye => icon!("eye.svg"),
+            Icon::EyeOff => icon!("eye-off.svg"),
+            Icon::Gif => icon!("gif.svg"),
+            Icon::Sticker => icon!("sticker.svg"),
+            Icon::Star => icon!("star.svg"),
+            Icon::StarFilled => icon!("star-filled.svg"),
+            Icon::Clock => icon!("clock.svg"),
+            Icon::MessageCircle | Icon::Chat => icon!("message-circle.svg"),
+            Icon::PinOff => icon!("pin-off.svg"),
+            Icon::CircleStop => icon!("circle-stop.svg"),
+            Icon::CirclePlus => icon!("circle-plus.svg"),
+            Icon::TrendingUp => icon!("trending-up.svg"),
+            Icon::Add => icon!("plus.svg"),
+            Icon::ChevronLeft => icon!("chevron-left.svg"),
+            Icon::Forward => icon!("forward.svg"),
+            Icon::BellOff => icon!("bell-off.svg"),
+            Icon::User => icon!("user.svg"),
+            Icon::Ellipsis => icon!("ellipsis.svg"),
+            Icon::ChartBar => icon!("chart-bar.svg"),
+            Icon::Search => icon!("search.svg"),
+            Icon::ArrowsUpDown => icon!("arrows-up-down.svg"),
+            Icon::ForumPost => icon!("message-square-text.svg"),
+            Icon::SmilePlus => icon!("smile-plus.svg"),
+            Icon::Smile => icon!("smile.svg"),
+            Icon::Pencil => icon!("pencil.svg"),
+            Icon::Reply => icon!("reply.svg"),
+            Icon::Copy => icon!("copy.svg"),
+            Icon::TextSelect => icon!("text-select.svg"),
+            Icon::Trash => icon!("trash-2.svg"),
+            Icon::Thread => icon!("thread.svg"),
+            Icon::Bell => icon!("bell.svg"),
+            Icon::Pin => icon!("pin.svg"),
+            Icon::Bookmark => include_str!("../icons/discord/bookmark.svg"),
+            Icon::BookmarkFilled => include_str!("../icons/discord/bookmark-filled.svg"),
+            Icon::Flag => include_str!("../icons/discord/flag.svg"),
+            Icon::Filter => include_str!("../icons/discord/filter.svg"),
+            Icon::Camera => include_str!("../icons/discord/camera.svg"),
+            Icon::Quests => include_str!("../icons/discord/quests.svg"),
+            Icon::Orbs => include_str!("../icons/discord/orbs.svg"),
+            Icon::Users => icon!("users.svg"),
+            Icon::X => icon!("x.svg"),
+            Icon::Scissors | Icon::Clips => icon!("scissors.svg"),
+            Icon::Paste => icon!("clipboard-paste.svg"),
+            Icon::Plus => icon!("circle-plus.svg"),
+            Icon::Crown => icon!("crown.svg"),
+            Icon::Gamepad => icon!("gamepad.svg"),
+            Icon::GamepadOff => icon!("gamepad-off.svg"),
+            Icon::Timestamp => icon!("calendar-clock.svg"),
+            Icon::Monitor => icon!("monitor.svg"),
+            Icon::Smartphone => icon!("smartphone.svg"),
+            Icon::Globe => icon!("globe.svg"),
+            Icon::VrHeadset => icon!("vr-headset.svg"),
+            Icon::Music => icon!("music.svg"),
+            Icon::Tv => icon!("tv.svg"),
+            Icon::Video => icon!("video.svg"),
+            Icon::Trophy => icon!("trophy.svg"),
+            Icon::Logo => icon!("logo.svg"),
+            Icon::TriangleAlert => icon!("triangle-alert.svg"),
+            Icon::Check => icon!("check.svg"),
+            Icon::Tick => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+            }
+            Icon::Square => icon!("square.svg"),
+            Icon::Gem => icon!("gem.svg"),
+            Icon::Hand => icon!("hand.svg"),
+            Icon::Discord => icon!("discord.svg"),
+            Icon::Lock => icon!("lock.svg"),
+            Icon::Folder => icon!("folder.svg"),
+            Icon::Speaker => icon!("volume-2-bold.svg"),
+            Icon::ChevronDown => icon!("chevron-down.svg"),
+            Icon::ChevronUp => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6" /></svg>"#
+            }
+            Icon::ChevronRight => icon!("chevron-right.svg"),
+            Icon::ReplySpine => {
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="33" height="33" viewBox="0 0 33 33" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 14 V7 A6 6 0 0 1 7 1 H33" /></svg>"#
+            }
+            Icon::UserPlus => icon!("user-plus.svg"),
+            Icon::Calendar => icon!("calendar.svg"),
+            Icon::CalendarFilled => icon!("calendar-filled.svg"),
+            Icon::MarkRead => icon!("mark-read.svg"),
+            Icon::NoticeNotch => icon!("notice-notch.svg"),
+            Icon::SquarePen => icon!("square-pen.svg"),
+            Icon::Inbox => icon!("inbox.svg"),
+            Icon::Hash => icon!("hash.svg"),
+            Icon::HashLock => icon!("hash-lock.svg"),
+            Icon::HashWarning => icon!("hash-warning.svg"),
+            Icon::Voice => icon!("volume-2.svg"),
+            Icon::VoiceLock => icon!("volume-2-lock.svg"),
+            Icon::VoiceWarning => icon!("volume-2-warning.svg"),
+            Icon::Forum => icon!("message-square-text.svg"),
+            Icon::ForumLock => icon!("message-square-text-lock.svg"),
+            Icon::ForumWarning => icon!("message-square-text-warning.svg"),
+            Icon::Announcement => icon!("megaphone.svg"),
+            Icon::AnnouncementLock => icon!("megaphone-lock.svg"),
+            Icon::AnnouncementWarning => icon!("megaphone-warning.svg"),
+            Icon::Media => icon!("image.svg"),
+            Icon::MediaLock => icon!("image-lock.svg"),
+            Icon::MediaWarning => icon!("image-warning.svg"),
+            Icon::Stage => icon!("stage.svg"),
+            Icon::StageLock => icon!("stage-lock.svg"),
+            Icon::Rules => icon!("rules.svg"),
+            Icon::Dm => icon!("message-circle.svg"),
+            Icon::Phone => icon!("phone.svg"),
+            Icon::Mic => icon!("mic.svg"),
+            Icon::MicOff => icon!("mic-off.svg"),
+            Icon::Keyboard => icon!("keyboard.svg"),
+            Icon::Headphones => icon!("headphones.svg"),
+            Icon::HeadphoneOff => icon!("headphone-off.svg"),
+            Icon::Settings => icon!("settings.svg"),
+            Icon::Community => icon!("community.svg"),
+            Icon::Verified => icon!("verified.svg"),
+            Icon::FileArchive => icon!("file-type-archive.svg"),
+            Icon::FileAudio => icon!("file-type-audio.svg"),
+            Icon::FileCode => icon!("file-type-code.svg"),
+            Icon::FileDocument => icon!("file-type-document.svg"),
+            Icon::FileImage => icon!("file-type-image.svg"),
+            Icon::FilePdf => icon!("file-type-pdf.svg"),
+            Icon::FileSpreadsheet => icon!("file-type-spreadsheet.svg"),
+            Icon::FileUnknown => icon!("file-type-unknown.svg"),
+            Icon::FileVideo => icon!("file-type-video.svg"),
+            Icon::Scallop => icon!("scallop.svg"),
+            Icon::CircleInfoFilled => icon!("circle-info-filled.svg"),
+            Icon::EllipsisVertical => icon!("ellipsis-vertical.svg"),
+            Icon::MessageCirclePlus => icon!("message-circle-plus.svg"),
+            Icon::UserCheck => icon!("user-check.svg"),
+            Icon::CaptionMin => icon!("caption-min.svg"),
+            Icon::CaptionMax => icon!("caption-max.svg"),
+            Icon::CaptionRestore => icon!("caption-restore.svg"),
+            Icon::CaptionClose => icon!("caption-close.svg"),
+            Icon::Id => icon!("id-filled.svg"),
+            Icon::PhoneOff => icon!("phone-off.svg"),
+            Icon::ScreenShare => icon!("screen-share.svg"),
+            Icon::ScreenShareOff => icon!("screen-share-off.svg"),
+            Icon::Soundboard => icon!("soundboard.svg"),
+            Icon::Palette => icon!("palette.svg"),
+            Icon::Help => icon!("help-circle.svg"),
+            Icon::Explore => icon!("globe.svg"),
+            Icon::ArrowLeft => icon!("arrow-left.svg"),
+            Icon::ArrowRight => icon!("arrow-right.svg"),
+            Icon::Minus => icon!("minus.svg"),
+            Icon::ZoomIn => icon!("zoom-in.svg"),
+            Icon::ZoomOut => icon!("zoom-out.svg"),
+            Icon::Restore => icon!("restore.svg"),
+            Icon::Refresh => icon!("refresh-cw.svg"),
+            Icon::LogOut => icon!("log-out.svg"),
+            Icon::UserPen => icon!("user-pen.svg"),
+            Icon::Ban => icon!("ban.svg"),
+            Icon::GitHub => icon!("github.svg"),
+            Icon::Image => icon!("image.svg"),
+            Icon::Shop => icon!("shop.svg"),
+            Icon::Brush => icon!("brush.svg"),
+            Icon::Pen => icon!("pen.svg"),
+            Icon::ChevronsRight => icon!("chevrons-right.svg"),
+            Icon::Shield => icon!("shield.svg"),
+            Icon::Gavel => icon!("gavel.svg"),
+            Icon::StickyNote => icon!("sticky-note.svg"),
+            Icon::Slash => icon!("slash.svg"),
+            Icon::Send => icon!("send-horizontal.svg"),
+            Icon::Eyedropper => icon!("eyedropper.svg"),
+            Icon::Moon => icon!("moon.svg"),
+            Icon::Sun => icon!("sun.svg"),
+            Icon::AtSign => icon!("at-sign.svg"),
+            Icon::UserMinus => icon!("user-minus.svg"),
+            Icon::UserX => icon!("user-x.svg"),
+            Icon::FolderPlus => icon!("folder-plus.svg"),
+            Icon::CopyPlus => icon!("copy-plus.svg"),
+            Icon::VideoOff => icon!("video-off.svg"),
+            Icon::Maximize => icon!("maximize.svg"),
+            Icon::Minimize => icon!("minimize.svg"),
+            Icon::SignalHigh => icon!("signal-high.svg"),
+            Icon::SignalMedium => icon!("signal-medium.svg"),
+            Icon::SignalLow => icon!("signal-low.svg"),
+            Icon::NoiseBars => icon!("noise-bars.svg"),
+            Icon::NoiseBarsOff => icon!("noise-bars-off.svg"),
+        }
+    }
+
+    /// The icon of an activity line's kind (1 playing, 2 listening,
+    /// 3 watching, 4 streaming, 5 competing).
+    pub fn activity(kind: u8) -> Option<Self> {
+        Some(match kind {
+            1 => Icon::Gamepad,
+            2 => Icon::Music,
+            3 => Icon::Tv,
+            4 => Icon::Video,
+            5 => Icon::Trophy,
+            _ => return None,
+        })
+    }
+}
+
+/// How many frames a hover's play is drawn in, spread over its length.
+pub const FRAMES: u8 = 12;
+
+/// An icon's move as the pointer comes onto it, Phoenix's for its call
+/// buttons, each drawn as a turn, squash or swell of the whole icon about
+/// its middle: the renderers copy pictures one to one, so each frame is a
+/// picture of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Play {
+    /// Rocks from side to side and settles: hanging up.
+    Wiggle,
+    /// Flattens and stands up again: the noise suppression bars.
+    Squash,
+    /// Tips back and returns: the soundboard's horn.
+    Tilt,
+    /// Swells a little and returns: sharing the screen.
+    Pop,
+}
+
+impl Play {
+    /// How long it plays.
+    pub fn length(self) -> Duration {
+        Duration::from_millis(match self {
+            Play::Wiggle => 450,
+            Play::Squash => 500,
+            Play::Tilt => 400,
+            Play::Pop => 300,
+        })
+    }
+
+    /// The SVG transform of its frame `t` of the way through (0 to 1), about
+    /// the middle of a 24-unit icon.
+    pub fn transform(self, t: f32) -> String {
+        use std::f32::consts::PI;
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Play::Wiggle => {
+                let angle = 14.0 * (4.0 * PI * t).sin() * (1.0 - t);
+                format!("rotate({angle:.2} 12 12)")
+            }
+            Play::Squash => {
+                let scale = 1.0 - 0.65 * (PI * t).sin();
+                format!("translate(0 12) scale(1 {scale:.3}) translate(0 -12)")
+            }
+            Play::Tilt => {
+                let angle = -16.0 * (PI * t).sin();
+                format!("rotate({angle:.2} 12 12)")
+            }
+            Play::Pop => {
+                let scale = 1.0 + 0.14 * (PI * t).sin();
+                format!("translate(12 12) scale({scale:.3}) translate(-12 -12)")
+            }
+        }
+    }
+}
+
+/// `svg` with what it draws moved by `transform`.
+fn framed(svg: &str, transform: &str) -> String {
+    let Some(open) = svg
+        .find("<svg")
+        .and_then(|at| svg[at..].find('>').map(|end| at + end + 1))
+    else {
+        return svg.to_owned();
+    };
+    let close = svg.rfind("</svg>").unwrap_or(svg.len());
+    format!(
+        "{}<g transform=\"{transform}\">{}</g>{}",
+        &svg[..open],
+        &svg[open..close],
+        &svg[close..]
+    )
+}
+
+/// A service an account links to, as Discord lists connections: its logo,
+/// from Simple Icons (`icons/brand-*.svg`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Brand {
+    Spotify,
+    Youtube,
+    Twitch,
+    Steam,
+    Xbox,
+    Playstation,
+    Battlenet,
+    Reddit,
+    X,
+    Tiktok,
+    Instagram,
+    Facebook,
+    Crunchyroll,
+    EpicGames,
+    RiotGames,
+    LeagueOfLegends,
+    Bluesky,
+    Roblox,
+    Paypal,
+    Ebay,
+    Bungie,
+    Mastodon,
+    AmazonMusic,
+}
+
+impl Brand {
+    fn svg(self) -> &'static str {
+        macro_rules! brand {
+            ($file:literal) => {
+                include_str!(concat!("../icons/brand-", $file, ".svg"))
+            };
+        }
+        match self {
+            Brand::Spotify => brand!("spotify"),
+            Brand::Youtube => brand!("youtube"),
+            Brand::Twitch => brand!("twitch"),
+            Brand::Steam => brand!("steam"),
+            Brand::Xbox => brand!("xbox"),
+            Brand::Playstation => brand!("playstation"),
+            Brand::Battlenet => brand!("battlenet"),
+            Brand::Reddit => brand!("reddit"),
+            Brand::X => brand!("twitter"),
+            Brand::Tiktok => brand!("tiktok"),
+            Brand::Instagram => brand!("instagram"),
+            Brand::Facebook => brand!("facebook"),
+            Brand::Crunchyroll => brand!("crunchyroll"),
+            Brand::EpicGames => brand!("epicgames"),
+            Brand::RiotGames => brand!("riotgames"),
+            Brand::LeagueOfLegends => brand!("leagueoflegends"),
+            Brand::Bluesky => brand!("bluesky"),
+            Brand::Roblox => brand!("roblox"),
+            Brand::Paypal => brand!("paypal"),
+            Brand::Ebay => brand!("ebay"),
+            Brand::Bungie => brand!("bungie"),
+            Brand::Mastodon => brand!("mastodon"),
+            Brand::AmazonMusic => brand!("amazonmusic"),
+        }
+    }
+
+    /// The logo of a connection's service as Discord names it (`spotify`,
+    /// `crunchyroll`, `domain`) and the colour it's drawn in: the brand's,
+    /// or none for a logo in the text's colour, as a black one would vanish
+    /// on a dark theme.
+    pub fn of(kind: &str) -> Option<(Icon, Option<u32>)> {
+        let brand = |brand: Brand, rgb: Option<u32>| Some((Icon::Brand(brand), rgb));
+        match kind {
+            "spotify" => brand(Brand::Spotify, Some(0x1DB954)),
+            "youtube" => brand(Brand::Youtube, Some(0xFF0000)),
+            "twitch" => brand(Brand::Twitch, Some(0x9146FF)),
+            "steam" => brand(Brand::Steam, None),
+            "xbox" => brand(Brand::Xbox, Some(0x107C10)),
+            "playstation" => brand(Brand::Playstation, Some(0x0070D1)),
+            "battlenet" => brand(Brand::Battlenet, Some(0x148EFF)),
+            "reddit" => brand(Brand::Reddit, Some(0xFF4500)),
+            "twitter" | "x" => brand(Brand::X, None),
+            "tiktok" => brand(Brand::Tiktok, None),
+            "instagram" => brand(Brand::Instagram, Some(0xE4405F)),
+            "facebook" => brand(Brand::Facebook, Some(0x0866FF)),
+            "crunchyroll" => brand(Brand::Crunchyroll, Some(0xF47521)),
+            "epicgames" => brand(Brand::EpicGames, None),
+            "riotgames" => brand(Brand::RiotGames, Some(0xEB0029)),
+            "leagueoflegends" => brand(Brand::LeagueOfLegends, Some(0xC28F2C)),
+            "bluesky" => brand(Brand::Bluesky, Some(0x0285FF)),
+            "roblox" => brand(Brand::Roblox, None),
+            "paypal" => brand(Brand::Paypal, Some(0x009CDE)),
+            "ebay" => brand(Brand::Ebay, Some(0xE53238)),
+            "bungie" => brand(Brand::Bungie, None),
+            "mastodon" => brand(Brand::Mastodon, Some(0x6364FF)),
+            "amazonmusic" | "amazon-music" => brand(Brand::AmazonMusic, Some(0x25D1DA)),
+            "github" => Some((Icon::GitHub, None)),
+            "domain" => Some((Icon::Globe, None)),
+            _ => None,
+        }
+    }
+}
+
+/// How far a neon halo reaches out past an icon `size` across, each side.
+pub fn halo_pad(size: u32) -> u32 {
+    (size * 3 / 10).clamp(3, 8)
+}
+
+/// A neon halo for the icon `svg` at `size` in `rgb`: its shape, blurred
+/// soft (three box blurs, near a Gaussian's), in its own colour, stronger
+/// with `level` (1 to 10), on a square [`halo_pad`] wider each side.
+fn halo(svg: &str, size: u32, rgb: u32, level: u8) -> canvas::Canvas {
+    let pad = halo_pad(size);
+    let side = size + 2 * pad;
+    let icon = canvas::svg_icon(svg, size, rgb);
+    let (wide, inner) = (side as usize, size as usize);
+    let mut alpha = vec![0.0f32; wide * wide];
+    for y in 0..inner {
+        for x in 0..inner {
+            alpha[(y + pad as usize) * wide + x + pad as usize] =
+                f32::from(icon.pixels[(y * inner + x) * 4 + 3]) / 255.0;
+        }
+    }
+    let radius = (pad as usize / 2).max(1);
+    for _ in 0..3 {
+        blur(&mut alpha, wide, radius);
+    }
+    let gain = 0.6 + 0.12 * f32::from(level);
+    let [r, g, b] = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
+    let mut canvas = canvas::Canvas::new(side, side);
+    for (pixel, &a) in canvas.pixels.chunks_exact_mut(4).zip(&alpha) {
+        let a = (a * gain).min(0.85);
+        let scale = |c: u8| (f32::from(c) * a).round() as u8;
+        pixel.copy_from_slice(&[scale(b), scale(g), scale(r), (a * 255.0).round() as u8]);
+    }
+    canvas
+}
+
+/// One box blur of `radius` across and down a square `side` wide.
+fn blur(values: &mut [f32], side: usize, radius: usize) {
+    let mut line = vec![0.0f32; side];
+    let window = (2 * radius + 1) as f32;
+    for across in [true, false] {
+        for row in 0..side {
+            let at = |i: usize| {
+                if across {
+                    row * side + i
+                } else {
+                    i * side + row
+                }
+            };
+            for (i, slot) in line.iter_mut().enumerate() {
+                let from = i.saturating_sub(radius);
+                let to = (i + radius).min(side - 1);
+                *slot = (from..=to).map(|j| values[at(j)]).sum::<f32>() / window;
+            }
+            for (i, &value) in line.iter().enumerate() {
+                values[at(i)] = value;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Phoenix's drawings, the icons it redraws.
+    const REDRAWN: [Icon; 11] = [
+        Icon::Hash,
+        Icon::HashLock,
+        Icon::HashWarning,
+        Icon::Users,
+        Icon::ScreenShare,
+        Icon::Soundboard,
+        Icon::SignalHigh,
+        Icon::SignalMedium,
+        Icon::SignalLow,
+        Icon::Explore,
+        Icon::Stage,
+    ];
+
+    /// How much of an icon at 24 px is drawn, all its pixels' alpha.
+    fn ink(svg: &str) -> u64 {
+        canvas::svg_icon(svg, 24, 0xffffff)
+            .pixels
+            .chunks(4)
+            .map(|pixel| u64::from(pixel[3]))
+            .sum()
+    }
+
+    /// The attachment pages draw, each in its own colours.
+    #[test]
+    fn the_attachment_pages_draw() {
+        for icon in [
+            Icon::FileArchive,
+            Icon::FileAudio,
+            Icon::FileCode,
+            Icon::FileDocument,
+            Icon::FileImage,
+            Icon::FilePdf,
+            Icon::FileSpreadsheet,
+            Icon::FileUnknown,
+            Icon::FileVideo,
+        ] {
+            let drawn = canvas::svg_drawn(icon.drawing(), 24);
+            let ink: u64 = drawn
+                .pixels
+                .chunks(4)
+                .map(|pixel| u64::from(pixel[3]))
+                .sum();
+            assert!(ink > 24 * 24 * 255 / 3, "{icon:?} draws");
+        }
+    }
+
+    /// Every theme draws Phoenix's drawing of the icons it redraws, each
+    /// one that draws, and BACKCORD's for the rest.
+    #[test]
+    fn every_theme_takes_phoenixs_drawings() {
+        for icon in REDRAWN {
+            let phoenix = icon.phoenix().expect("redrawn");
+            assert_ne!(phoenix, icon.svg(), "{icon:?}");
+            assert!(ink(phoenix) > 24 * 24 * 255 / 20, "{icon:?} draws");
+            // Discord's own drawings go first.
+            let shown = icon.discord().unwrap_or(phoenix);
+            assert_eq!(icon.drawing(), shown, "{icon:?}");
+        }
+        assert_eq!(Icon::Hash.drawing(), Icon::Hash.phoenix().expect("hash"));
+        assert_eq!(Icon::X.drawing(), Icon::X.svg());
+    }
+
+    /// Discord's own drawings each draw, and every theme
+    /// takes them.
+    #[test]
+    fn the_discord_drawings_draw() {
+        for icon in [
+            Icon::Mic,
+            Icon::MicOff,
+            Icon::Headphones,
+            Icon::HeadphoneOff,
+            Icon::Video,
+            Icon::VideoOff,
+            Icon::ScreenShare,
+            Icon::ScreenShareOff,
+            Icon::PhoneOff,
+            Icon::Soundboard,
+            Icon::Ellipsis,
+            Icon::EllipsisVertical,
+            Icon::Maximize,
+            Icon::Minimize,
+            Icon::Eye,
+            Icon::EyeOff,
+            Icon::Settings,
+            Icon::Chat,
+            Icon::Flag,
+        ] {
+            let drawing = icon.discord().expect("Discord's");
+            assert_eq!(icon.drawing(), drawing, "{icon:?}");
+            assert!(ink(drawing) > 24 * 24 * 255 / 25, "{icon:?} draws");
+        }
+    }
+
+    /// A play starts and ends as the icon is at rest, and moves it in
+    /// between; an icon that keeps still has no frames.
+    #[test]
+    fn a_play_starts_and_ends_at_rest() {
+        for icon in [
+            Icon::PhoneOff,
+            Icon::NoiseBars,
+            Icon::Soundboard,
+            Icon::ScreenShare,
+        ] {
+            let play = icon.play().expect("plays");
+            let svg = icon.drawing();
+            let still = canvas::svg_icon(svg, 24, 0xffffff).pixels;
+            for t in [0.0, 1.0] {
+                let drawn = canvas::svg_icon(&framed(svg, &play.transform(t)), 24, 0xffffff);
+                assert_eq!(drawn.pixels, still, "{icon:?} at {t}");
+            }
+            let moved = canvas::svg_icon(&framed(svg, &play.transform(0.3)), 24, 0xffffff);
+            assert_ne!(moved.pixels, still, "{icon:?} moves");
+        }
+        let icons = Icons::default();
+        let (frames, length) = icons.frames(Icon::PhoneOff, 20, 0xffffff).expect("frames");
+        assert_eq!(frames.len(), usize::from(FRAMES));
+        assert_eq!(length, Play::Wiggle.length());
+        assert!(icons.frames(Icon::Mic, 20, 0xffffff).is_none());
+    }
+}
+
+#[cfg(test)]
+mod halo_tests {
+    use super::*;
+
+    #[test]
+    fn a_halo_glows_round_its_icon_in_its_colour_and_fades_out() {
+        let (size, rgb) = (20, 0xff_40_20);
+        let halo = halo(Icon::Mic.drawing(), size, rgb, 6);
+        let pad = halo_pad(size);
+        assert_eq!(halo.width, size + 2 * pad);
+        let at = |x: u32, y: u32| {
+            let i = ((y * halo.width + x) * 4) as usize;
+            [
+                halo.pixels[i],
+                halo.pixels[i + 1],
+                halo.pixels[i + 2],
+                halo.pixels[i + 3],
+            ]
+        };
+        // The corners are clear; round the middle it glows, red over blue
+        // (premultiplied BGRA), never fully.
+        assert_eq!(at(0, 0)[3], 0);
+        let lit = (0..halo.width)
+            .flat_map(|x| (0..halo.width).map(move |y| (x, y)))
+            .map(|(x, y)| at(x, y))
+            .filter(|pixel| pixel[3] > 40)
+            .collect::<Vec<_>>();
+        assert!(!lit.is_empty(), "it glows");
+        assert!(
+            lit.iter()
+                .all(|pixel| pixel[2] > pixel[0] && pixel[3] <= 217)
+        );
+        // Stronger with its level.
+        let sum =
+            |canvas: &canvas::Canvas| canvas.pixels.iter().map(|&c| u32::from(c)).sum::<u32>();
+        assert!(
+            sum(&super::halo(Icon::Mic.drawing(), size, rgb, 10))
+                > sum(&super::halo(Icon::Mic.drawing(), size, rgb, 1))
+        );
+    }
+}
