@@ -1,5 +1,9 @@
 //! For each point its nearest centre, in Blood (`vicini/`). Only on Windows
 //! with AVX2 and FMA: elsewhere `nearest` says it did nothing.
+//! And the window's blood, [`sangue`]: one library, as two of Blood's in a
+//! program clash.
+
+pub mod sangue;
 
 #[cfg(all(windows, target_env = "msvc", target_arch = "x86_64"))]
 unsafe extern "C" {

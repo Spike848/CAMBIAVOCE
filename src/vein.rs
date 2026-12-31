@@ -1,0 +1,205 @@
+//! The blood of the window: areas of living liquid (`blood_vicini::sangue`)
+//! behind what they hold, with hearts that beat with the microphone. They
+//! live only while the window is in front: behind a game they stand still
+//! and cost nothing. They also rest when nothing happens for a while, and
+//! with Windows's animations off.
+
+use std::cell::RefCell;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use backcord_iced_kit::widgets::{At, Hooks, Inner, Renderer, Wrap};
+use blood_vicini::sangue::{self, Look};
+use iced::advanced::image::{self as raster, Handle};
+use iced::advanced::{Renderer as _, Shell, image::Renderer as _};
+use iced::{Element, Event, Point, Radians, Rectangle, Size, mouse, window};
+
+use crate::engine;
+
+/// Without voice, mouse or keys for this long, it comes to rest.
+const REST: Duration = Duration::from_secs(25);
+
+/// One area, kept by the app: the view is made anew at each message.
+pub struct Vein(RefCell<Kept>);
+
+struct Kept {
+    blood: sangue::Vein,
+    picture: Option<Handle>,
+    last: Instant,
+    touched: Instant,
+    front: bool,
+    motion: bool,
+    press: bool,
+}
+
+impl Default for Vein {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self(RefCell::new(Kept {
+            blood: sangue::Vein::default(),
+            picture: None,
+            last: now,
+            touched: now,
+            front: true,
+            motion: animations(),
+            press: false,
+        }))
+    }
+}
+
+/// "Effetti di animazione" of Windows.
+fn animations() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+        let mut on = 1i32;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL.
+        let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+        read.is_err() || on != 0
+    }
+    #[cfg(not(windows))]
+    true
+}
+
+/// How loud the microphone is, 0..1: a quiet room is 0.
+pub fn pulse(db: i32) -> f32 {
+    ((db as f32 + 55.0) / 45.0).clamp(0.0, 1.0)
+}
+
+fn level() -> f32 {
+    pulse(engine::LEVEL_DB.load(Ordering::Relaxed))
+}
+
+impl Kept {
+    /// The wait for its next step, if it moves.
+    fn pace(&self, now: Instant, level: f32) -> Option<Duration> {
+        let loud = level > 0.02;
+        let awake = loud || now.saturating_duration_since(self.touched) < REST;
+        (self.front && self.motion && awake).then_some(Duration::from_millis(if loud { 50 } else { 66 }))
+    }
+}
+
+/// `child` over an area of blood. What the heart is over is left empty by
+/// the child.
+pub fn over<'a, M: 'a>(vein: &'a Vein, look: Look, child: impl Into<Element<'a, M, iced::Theme, Renderer>>) -> Element<'a, M, iced::Theme, Renderer> {
+    Wrap::new(child, Under { vein, look }).into()
+}
+
+struct Under<'a> {
+    vein: &'a Vein,
+    look: Look,
+}
+
+impl<M> Hooks<M> for Under<'_> {
+    type State = backcord_iced_kit::widgets::Stateless;
+
+    fn update(&mut self, _: &mut Self::State, event: &Event, at: At, shell: &mut Shell<'_, M>, child: &mut Inner<'_, '_, M>) {
+        let mut kept = self.vein.0.borrow_mut();
+        let now = Instant::now();
+        match event {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some(wait) = kept.pace(*now, level()).filter(|_| at.viewport.intersects(&at.bounds)) {
+                    shell.request_redraw_at(*now + wait);
+                }
+            }
+            Event::Window(window::Event::Unfocused) => kept.front = false,
+            Event::Window(window::Event::Focused) => {
+                (kept.front, kept.motion, kept.touched) = (true, animations(), now);
+                shell.request_redraw();
+            }
+            Event::Mouse(_) | Event::Keyboard(_) => {
+                if kept.pace(now, 0.0).is_none() && kept.front && kept.motion {
+                    shell.request_redraw();
+                }
+                kept.touched = now;
+                if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) && at.cursor.is_over(at.bounds) {
+                    kept.press = true;
+                }
+            }
+            _ => {}
+        }
+        drop(kept);
+        child.update(shell);
+    }
+
+    fn draw(&self, _: &Self::State, renderer: &mut Renderer, at: At, child: &mut dyn FnMut(&mut Renderer)) {
+        self.paint(renderer, at);
+        child(renderer);
+    }
+}
+
+impl Under<'_> {
+    fn paint(&self, renderer: &mut Renderer, at: At) {
+        let kept = &mut *self.vein.0.borrow_mut();
+        let (now, level) = (Instant::now(), level());
+        kept.blood.set((at.bounds.width, at.bounds.height), self.look);
+        let pointer = at.cursor.position_in(at.bounds).map(|p| (p.x, p.y));
+        if let Some(wait) = kept.pace(now, level) {
+            if let Some(at) = pointer.filter(|_| std::mem::take(&mut kept.press)) {
+                kept.blood.splash(at, 12, 110.0);
+            }
+            let since = now.saturating_duration_since(kept.last);
+            // Redraws for other reasons in between don't hurry it.
+            if since + Duration::from_millis(12) >= wait {
+                kept.blood.step(since.as_secs_f32().min(0.1), level, pointer);
+                kept.last = now;
+            }
+        }
+        let (width, height) = kept.blood.size();
+        let (cells, changed) = kept.blood.cells();
+        if changed || kept.picture.is_none() {
+            // 0xAARRGGBB is B, G, R, A in memory; every cell is full or empty.
+            let mut pixels: Vec<u8> = cells.iter().flat_map(|c| c.to_le_bytes()).collect();
+            backcord_iced_kit::canvas::finish(&mut pixels);
+            kept.picture = Some(Handle::from_rgba(width as u32, height as u32, pixels));
+        }
+        let Some(handle) = kept.picture.clone() else { return };
+        let whole = Rectangle::new(
+            Point::new(at.bounds.x, at.bounds.y),
+            Size::new(width as f32 * self.look.cell, height as f32 * self.look.cell),
+        );
+        renderer.with_layer(at.bounds, |renderer| {
+            renderer.draw_image(
+                raster::Image {
+                    handle,
+                    filter_method: raster::FilterMethod::Nearest,
+                    rotation: Radians(0.0),
+                    border_radius: iced::border::Radius::default(),
+                    opacity: 1.0,
+                    snap: true,
+                },
+                whole,
+                at.bounds,
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_room_leaves_the_heart_calm() {
+        assert_eq!(pulse(-100), 0.0);
+        assert_eq!(pulse(-56), 0.0);
+        assert!(pulse(-30) > 0.4 && pulse(-30) < 0.7);
+        assert_eq!(pulse(0), 1.0);
+    }
+
+    #[test]
+    fn it_moves_only_in_front_and_while_something_happens() {
+        let vein = Vein::default();
+        let mut kept = vein.0.borrow_mut();
+        kept.motion = true;
+        let now = kept.touched;
+        let later = now + REST + Duration::from_secs(1);
+        assert!(kept.pace(now, 0.0).is_some());
+        assert!(kept.pace(later, 0.0).is_none(), "rests");
+        assert!(kept.pace(later, 0.5) < kept.pace(now, 0.0), "faster with a voice");
+        kept.front = false;
+        assert!(kept.pace(now, 1.0).is_none(), "still behind a game");
+        (kept.front, kept.motion) = (true, false);
+        assert!(kept.pace(now, 1.0).is_none(), "still with the animations off");
+    }
+}

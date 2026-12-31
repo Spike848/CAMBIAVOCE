@@ -60,8 +60,10 @@ impl Reel {
         }
         let app = App {
             saved,
-            theme: lucentezza(),
+            theme: sanguigno(),
             icons: Icons::default(),
+            header_blood: vein::Vein::default(),
+            heart: vein::Vein::default(),
             open: None,
             voices: VOICES.map(str::to_owned).to_vec(),
             inputs: vec!["Microfono (USB Audio)".to_owned()],

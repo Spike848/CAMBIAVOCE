@@ -14,6 +14,7 @@ mod pth;
 mod resample;
 #[cfg(test)]
 mod riprese;
+mod vein;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -486,6 +487,9 @@ struct App {
     saved: Saved,
     theme: Theme,
     icons: Icons,
+    /// The blood of the header, and the heart beside the state.
+    header_blood: vein::Vein,
+    heart: vein::Vein,
     open: Option<Drop>,
     voices: Vec<String>,
     inputs: Vec<String>,
@@ -528,69 +532,70 @@ struct App {
     dropouts: Dropouts,
 }
 
-/// Lucentezza's look: black, greys and white, nothing coloured.
-fn lucentezza() -> Theme {
-    let g = |v: u8| Color::from_rgb8(v, v, v);
-    let a = |v: u8, alpha: u8| Color::from_rgba8(v, v, v, f32::from(alpha) / 255.0);
-    let mut t = Theme::new("lucentezza", true);
-    t.rail = g(0);
-    t.sidebar = g(10);
-    t.panel = g(10);
-    t.chat = g(0);
-    t.stage = g(0);
-    t.raised = g(22);
-    t.field = g(30);
-    t.sunken = g(20);
-    t.hover = g(40);
-    t.active = g(70);
-    t.row_hover = g(22);
-    t.line = g(34);
-    t.edge = g(26);
-    t.outline = g(55);
-    t.outline_chat = g(40);
-    t.outline_field = g(55);
-    t.text = g(235);
-    t.secondary = g(200);
-    t.muted = g(135);
-    t.faint = g(95);
-    t.accent = g(225);
-    t.accent_hover = g(255);
-    t.on_accent = g(0);
-    t.accent_soft = a(255, 30);
-    t.danger = g(58);
-    t.danger_hover = g(84);
-    t.on_danger = g(255);
-    t.live = g(225);
-    t.loud = g(225);
-    t.link = g(255);
-    t.button_default = g(30);
-    t.button_default_hover = g(52);
-    t.overlay = g(255);
-    t.shimmer = a(255, 16);
-    t.reply_spine = g(78);
-    t.tooltip = g(20);
-    t.avatar = g(31);
-    t.mention = g(255);
-    t.danger_text = g(255);
-    t.mention_highlight = a(255, 22);
-    t.reply_highlight = a(255, 30);
-    t.search_highlight = a(255, 60);
-    t.dim = Color::from_rgba8(0, 0, 0, 0.7);
-    t.scrollbar = a(255, 41);
-    t.scrollbar_hover = a(255, 115);
-    t.idle = g(200);
-    t.dnd = g(200);
-    t.code_keyword = g(235);
-    t.code_string = g(200);
-    t.code_comment = g(135);
-    t.code_literal = g(220);
-    t.code_meta = g(180);
-    t.code_added = g(235);
-    t.code_removed = g(160);
+/// The look: black and blood. Red is what's chosen, lit or live; orange only
+/// what went wrong.
+fn sanguigno() -> Theme {
+    let c = |hex: u32| Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+    let a = |hex: u32, alpha: f32| Color { a: alpha, ..c(hex) };
+    let mut t = Theme::new("sangue", true);
+    t.rail = c(0x0a0a0a);
+    t.sidebar = c(0x121010);
+    t.panel = c(0x121010);
+    t.chat = c(0x0a0a0a);
+    t.stage = c(0x0a0a0a);
+    t.raised = c(0x1c1717);
+    t.field = c(0x231d1d);
+    t.sunken = c(0x181313);
+    t.hover = c(0x2e2526);
+    t.active = c(0x5a1426);
+    t.row_hover = c(0x1c1717);
+    t.line = c(0x2b2122);
+    t.edge = c(0x1f1919);
+    t.outline = c(0x4b3437);
+    t.outline_chat = c(0x34282a);
+    t.outline_field = c(0x4b3a3d);
+    t.text = c(0xf8f2f0);
+    t.secondary = c(0xd2c8c6);
+    t.muted = c(0x9d918f);
+    t.faint = c(0x73686a);
+    t.accent = c(0xdc1f3a);
+    t.accent_hover = c(0xe02f4a);
+    t.on_accent = c(0xfff6f0);
+    t.accent_soft = a(0xdc1f3a, 0.16);
+    t.danger = c(0x43241a);
+    t.danger_hover = c(0x6a3417);
+    t.on_danger = c(0xffffff);
+    t.live = c(0xdc1f3a);
+    t.loud = c(0xffc21f);
+    t.link = c(0xff93ae);
+    t.button_default = c(0x241d1e);
+    t.button_default_hover = c(0x402a2e);
+    t.overlay = c(0xffffff);
+    t.shimmer = a(0xffffff, 0.06);
+    t.reply_spine = c(0x94142b);
+    t.tooltip = c(0x1a1414);
+    t.avatar = c(0x271e20);
+    t.mention = c(0xff93ae);
+    t.danger_text = c(0xffa04a);
+    t.mention_highlight = a(0xdc1f3a, 0.12);
+    t.reply_highlight = a(0xdc1f3a, 0.18);
+    t.search_highlight = a(0xf4475f, 0.35);
+    t.dim = a(0x000000, 0.7);
+    t.scrollbar = a(0xffd8de, 0.18);
+    t.scrollbar_hover = a(0xff93ae, 0.5);
+    t.idle = c(0xd2c8c6);
+    t.dnd = c(0xd2c8c6);
+    t.code_keyword = c(0xff93ae);
+    t.code_string = c(0xd2c8c6);
+    t.code_comment = c(0x9d918f);
+    t.code_literal = c(0xffcfd6);
+    t.code_meta = c(0xb8adab);
+    t.code_added = c(0xf8f2f0);
+    t.code_removed = c(0xa59a98);
     t.worked_out()
 }
 
-/// A part's title, as Lucentezza's: plain, a little bigger than the text.
+/// A part's title: plain, a little bigger than the text.
 fn section<'a>(theme: &Theme, title: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(title).size(15).color(theme.text).into()
 }
@@ -600,7 +605,7 @@ fn hint<'a>(theme: &Theme, words: impl text::IntoFragment<'a>) -> Element<'a, Me
     text(words).size(12.5).color(theme.muted).width(Length::Fill).into()
 }
 
-/// A framed box, as Lucentezza's drop area.
+/// A framed box.
 fn boxed<'a>(theme: &Theme, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let line = theme.outline;
     container(body)
@@ -925,8 +930,10 @@ impl App {
         normalize(&mut saved);
         let mut app = Self {
             saved,
-            theme: lucentezza(),
+            theme: sanguigno(),
             icons: Icons::default(),
+            header_blood: vein::Vein::default(),
+            heart: vein::Vein::default(),
             open: None,
             voices: list_voices(),
             inputs: Vec::new(),
@@ -2114,10 +2121,17 @@ impl App {
                 .push(action(theme, "Senza", Kind::Ghost, Some(Message::NoIndex)).small());
         }
         let level = engine::LEVEL_DB.load(Ordering::Relaxed);
+        // It beats with the voice.
+        let heart = blood_vicini::sangue::Look { film: 0.0, drops: 0.6, heart: (42.0, 34.0), size: 56.0, cell: 1.5, ..Default::default() };
         let mut state = vec![
             section(theme, "Stato"),
-            text(headline).size(22).color(theme.text).into(),
-            hint(theme, detail),
+            row![
+                vein::over(&self.heart, heart, Space::new().width(84).height(84)),
+                column![text(headline).size(22).color(theme.text), hint(theme, detail)].spacing(6).width(Length::Fill),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into(),
         ];
         if s.advanced && s.on && engine::state() == engine::State::Ready {
             state.push(hint(theme, self.dropouts.words(Instant::now())));
@@ -2557,8 +2571,10 @@ impl App {
             main
         };
         let help = action(theme, if self.guide { "Nascondi la guida" } else { "Come si usa?" }, Kind::Ghost, Some(Message::Guide(!self.guide))).small();
-        let header = ground(
+        let header = container(
             row![
+                // The heart is there.
+                Space::new().width(16),
                 text("Cambiavoce").size(22).font(fonts::BOLD).color(theme.text),
                 text(if training {
                     "insegna una voce nuova dalle tue registrazioni"
@@ -2569,15 +2585,16 @@ impl App {
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),
                 container(Space::new()).width(Length::Fill),
-                container(choices_within(theme, &["Dal vivo", "Addestra una voce"], usize::from(s.tab.min(1)), 300.0, Message::Tab)).width(300),
+                container(choices_within(theme, &["Dal vivo", "Addestra una voce"], usize::from(s.tab.min(1)), 280.0, Message::Tab)).width(280),
                 help,
             ]
             .spacing(14)
             .align_y(Alignment::Center),
-            theme.stage,
         )
         .padding(Padding { top: 10.0, bottom: 10.0, left: 18.0, right: 18.0 })
         .width(Length::Fill);
+        let blood = blood_vicini::sangue::Look { film: 5.0, heart: (28.0, 27.0), size: 28.0, cell: 1.0, ..Default::default() };
+        let header = ground(vein::over(&self.header_blood, blood, header), theme.stage).width(Length::Fill);
         let left = ground(scrollable(container(main).padding(18).width(Length::Fill)).height(Length::Fill), theme.stage)
             .width(Length::Fill)
             .height(Length::Fill);
@@ -2825,7 +2842,11 @@ fn main() -> iced::Result {
     .subscription(|w: &Window| w.app.subscription())
     .theme(|w: &Window| w.app.theme.iced())
     .default_font(fonts::REGULAR)
-    .window_size(Size::new(1180.0, 820.0))
+    .window(iced::window::Settings {
+        size: Size::new(1180.0, 820.0),
+        icon: iced::window::icon::from_rgba(include_bytes!("../assets/icona-64.rgba").to_vec(), 64, 64).ok(),
+        ..Default::default()
+    })
     .run()
 }
 
