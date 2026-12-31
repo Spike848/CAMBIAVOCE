@@ -19,12 +19,19 @@ use crate::engine;
 /// Without voice, mouse or keys for this long, it comes to rest.
 const REST: Duration = Duration::from_secs(25);
 
+/// Cells across and down: a picture costs by its area here, and most of what
+/// moves is a thin film at the top.
+const PIECE: (usize, usize) = (128, 16);
+
 /// One area, kept by the app: the view is made anew at each message.
 pub struct Vein(RefCell<Kept>);
 
 struct Kept {
     blood: sangue::Vein,
-    picture: Option<Handle>,
+    /// The picture in pieces of [`PIECE`] cells: a new one, and its place
+    /// on screen painted again, only where something moved.
+    pieces: Vec<Handle>,
+    of: (usize, usize),
     last: Instant,
     touched: Instant,
     front: bool,
@@ -37,7 +44,8 @@ impl Default for Vein {
         let now = Instant::now();
         Self(RefCell::new(Kept {
             blood: sangue::Vein::default(),
-            picture: None,
+            pieces: Vec::new(),
+            of: (0, 0),
             last: now,
             touched: now,
             front: true,
@@ -146,31 +154,51 @@ impl Under<'_> {
             }
         }
         let (width, height) = kept.blood.size();
+        let fresh = kept.of != (width, height);
+        kept.of = (width, height);
         let (cells, changed) = kept.blood.cells();
-        if changed || kept.picture.is_none() {
+        let places = || (0..height).step_by(PIECE.1).flat_map(move |y| (0..width).step_by(PIECE.0).map(move |x| (x, y)));
+        for (n, (x, y)) in places().enumerate() {
+            let (right, bottom) = ((x + PIECE.0).min(width), (y + PIECE.1).min(height));
+            let moved = |b: &[u32; 4]| {
+                let b = b.map(|v| v as usize);
+                b[0] < right && b[2] > x && b[1] < bottom && b[3] > y
+            };
+            if !fresh && !changed.iter().any(moved) {
+                continue;
+            }
             // 0xAARRGGBB is B, G, R, A in memory; every cell is full or empty.
-            let mut pixels: Vec<u8> = cells.iter().flat_map(|c| c.to_le_bytes()).collect();
+            let lines = cells.chunks_exact(width).take(bottom).skip(y);
+            let mut pixels: Vec<u8> = lines.flat_map(|line| &line[x..right]).flat_map(|c| c.to_le_bytes()).collect();
             backcord_iced_kit::canvas::finish(&mut pixels);
-            kept.picture = Some(Handle::from_rgba(width as u32, height as u32, pixels));
+            let handle = Handle::from_rgba((right - x) as u32, (bottom - y) as u32, pixels);
+            if n < kept.pieces.len() {
+                kept.pieces[n] = handle;
+            } else {
+                kept.pieces.push(handle);
+            }
         }
-        let Some(handle) = kept.picture.clone() else { return };
-        let whole = Rectangle::new(
-            Point::new(at.bounds.x, at.bounds.y),
-            Size::new(width as f32 * self.look.cell, height as f32 * self.look.cell),
-        );
+        kept.pieces.truncate(places().count());
+        let cell = self.look.cell;
         renderer.with_layer(at.bounds, |renderer| {
-            renderer.draw_image(
-                raster::Image {
-                    handle,
-                    filter_method: raster::FilterMethod::Nearest,
-                    rotation: Radians(0.0),
-                    border_radius: iced::border::Radius::default(),
-                    opacity: 1.0,
-                    snap: true,
-                },
-                whole,
-                at.bounds,
-            );
+            for ((x, y), handle) in places().zip(&kept.pieces) {
+                let place = Rectangle::new(
+                    Point::new(at.bounds.x + x as f32 * cell, at.bounds.y + y as f32 * cell),
+                    Size::new((width - x).min(PIECE.0) as f32 * cell, (height - y).min(PIECE.1) as f32 * cell),
+                );
+                renderer.draw_image(
+                    raster::Image {
+                        handle: handle.clone(),
+                        filter_method: raster::FilterMethod::Nearest,
+                        rotation: Radians(0.0),
+                        border_radius: iced::border::Radius::default(),
+                        opacity: 1.0,
+                        snap: true,
+                    },
+                    place,
+                    at.bounds,
+                );
+            }
         });
     }
 }

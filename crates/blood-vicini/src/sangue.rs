@@ -9,9 +9,10 @@ mod blood {
         pub fn sangue_stato(width: u64) -> u64;
         pub fn sangue_passo(state: *mut f32, len: usize, width: u64, height: u64, dt: f32) -> u32;
         pub fn sangue_schizzo(state: *mut f32, len: usize, width: u64, x: f32, y: f32, many: u32, force: f32) -> u32;
-        pub fn sangue_dipingi(
-            state: *const f32, len: usize, width: u64, height: u64,
+        pub fn sangue_ridipingi(
+            state: *mut f32, len: usize, width: u64, height: u64,
             room: *mut f32, room_len: usize, out: *mut u32, out_len: usize,
+            boxes: *mut u32, boxes_len: usize,
         ) -> u32;
     }
 }
@@ -71,7 +72,11 @@ pub struct Vein {
     room: Vec<f32>,
     /// 0xAARRGGBB, either full or empty.
     cells: Vec<u32>,
+    /// Where the cells changed when last painted.
+    boxes: Vec<[u32; 4]>,
     dirty: bool,
+    /// Steps since then that wouldn't have shown.
+    waited: u8,
 }
 
 impl Vein {
@@ -101,6 +106,8 @@ impl Vein {
             (s[2], s[3], s[4]) = (look.heart.0 * k, look.heart.1 * k, look.size * k * 0.83);
             (s[5], s[6], s[8]) = (look.film * k, look.drops, -1.0);
             (s[9], s[10]) = (look.floor * k, look.beats);
+            // Paint it all again.
+            s[23] = 0.0;
             if fresh {
                 // Already wet when it appears.
                 for _ in 0..150 {
@@ -119,12 +126,16 @@ impl Vein {
         let k = 1.0 / self.look.cell;
         self.state[1] = if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 };
         (self.state[7], self.state[8]) = pointer.map_or((0.0, -1.0), |p| (p.0 * k, p.1 * k));
-        self.dirty = true;
         // SAFETY: the state is the length Blood asked for and is written
         // only during the call.
         #[cfg(all(windows, target_env = "msvc", target_arch = "x86_64"))]
         unsafe {
             blood::sangue_passo(self.state.as_mut_ptr(), self.state.len(), self.width as u64, self.height as u64, dt.clamp(0.0, 0.1));
+        }
+        // The film alone moves by fractions of a cell.
+        self.waited += 1;
+        if self.state[24] != 0.0 || self.waited >= 4 {
+            (self.dirty, self.waited) = (true, 0);
         }
         #[cfg(not(all(windows, target_env = "msvc", target_arch = "x86_64")))]
         let _ = dt;
@@ -150,26 +161,36 @@ impl Vein {
         (self.width, self.height)
     }
 
-    /// The cells as they are now, and whether they changed since last asked.
-    pub fn cells(&mut self) -> (&[u32], bool) {
-        let changed = std::mem::take(&mut self.dirty);
-        if changed && !self.cells.is_empty() {
+    /// Whether the picture is due: the last steps moved it enough to be seen.
+    pub fn due(&self) -> bool {
+        self.dirty
+    }
+
+    /// The cells as they are now, and the parts that changed since last
+    /// asked: left, top, right, bottom.
+    pub fn cells(&mut self) -> (&[u32], &[[u32; 4]]) {
+        self.boxes.clear();
+        if std::mem::take(&mut self.dirty) && !self.cells.is_empty() {
             if self.state.is_empty() {
                 still(&mut self.cells, self.width, &self.look);
+                self.boxes.push([0, 0, self.width as u32, self.height as u32]);
             }
-            // SAFETY: Blood checks the lengths against width and height; the
-            // three slices are apart.
+            // SAFETY: Blood checks the lengths against width and height and
+            // that there is a box for every 64 cells; the slices are apart.
             #[cfg(all(windows, target_env = "msvc", target_arch = "x86_64"))]
             if !self.state.is_empty() {
-                unsafe {
-                    blood::sangue_dipingi(
-                        self.state.as_ptr(), self.state.len(), self.width as u64, self.height as u64,
+                self.boxes.resize(self.width.div_ceil(64), [0; 4]);
+                let many = unsafe {
+                    blood::sangue_ridipingi(
+                        self.state.as_mut_ptr(), self.state.len(), self.width as u64, self.height as u64,
                         self.room.as_mut_ptr(), self.room.len(), self.cells.as_mut_ptr(), self.cells.len(),
-                    );
-                }
+                        self.boxes.as_mut_ptr().cast(), self.boxes.len() * 4,
+                    )
+                };
+                self.boxes.truncate(many as usize);
             }
         }
-        (&self.cells, changed)
+        (&self.cells, &self.boxes)
     }
 
     /// The cells as bytes R, G, B, A.
@@ -209,12 +230,12 @@ mod tests {
         let (w, h) = v.size();
         assert_eq!(w % 8, 0);
         let (cells, changed) = v.cells();
-        assert!(changed && cells.len() == w * h);
+        assert!(!changed.is_empty() && cells.len() == w * h);
         assert_eq!(cells[20 * w + 40] >> 24, 255, "cuore");
         assert_eq!(cells[1] >> 24, 255, "strato");
         assert!(cells.iter().all(|c| matches!(c >> 24, 0 | 255)));
         assert!(cells.iter().filter(|c| **c == 0).count() > cells.len() / 2);
-        assert!(!v.cells().1);
+        assert!(v.cells().1.is_empty());
         assert_eq!(v.rgba().len(), 4 * w * h);
     }
 
@@ -227,6 +248,39 @@ mod tests {
         }
         v.splash((80.0, 40.0), 8, 60.0);
         assert_eq!(v.cells().0 != before, able());
+    }
+
+    #[test]
+    fn what_changed_is_in_the_boxes() {
+        let mut v = heart();
+        let mut before = v.cells().0.to_vec();
+        let (w, _) = v.size();
+        for i in 0..200 {
+            v.step(0.05, if i > 100 { 0.8 } else { 0.0 }, None);
+            let (now, boxes) = v.cells();
+            for (at, (a, b)) in before.iter().zip(now).enumerate().filter(|(_, (a, b))| a != b) {
+                let (x, y) = ((at % w) as u32, (at / w) as u32);
+                assert!(boxes.iter().any(|[l, t, r, d]| (*l..*r).contains(&x) && (*t..*d).contains(&y)), "{a:x} {b:x} a {x},{y}");
+            }
+            before = now.to_vec();
+        }
+        // With another look it is all painted anew.
+        v.set((160.0, 80.0), Look { film: 6.0, heart: (40.0, 40.0), size: 30.0, ..Look::default() });
+        assert!(v.cells().0[20 * w + 20] >> 24 == 255);
+    }
+
+    #[test]
+    fn late_frames_leave_the_film_smooth() {
+        let mut v = Vein::default();
+        v.set((640.0, 40.0), Look { film: 10.0, drops: 0.0, cell: 1.0, ..Look::default() });
+        for _ in 0..200 {
+            v.step(0.1, 0.0, None);
+        }
+        let (w, _) = v.size();
+        for line in v.cells().0.chunks_exact(w) {
+            let edges = line.windows(2).filter(|p| (p[0] == 0) != (p[1] == 0)).count();
+            assert!(edges < w / 12, "{edges} edges in a row: a comb");
+        }
     }
 
     #[test]
