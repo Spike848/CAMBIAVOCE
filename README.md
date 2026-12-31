@@ -76,6 +76,8 @@ Servono Rust 1.97 e gli strumenti C++ di Visual Studio 2022.
 cargo build --release
 ```
 
+La ricerca dei vicini per l'index è scritta in [Blood](https://blood-lang.org) e sta già compilata in `crates/blood-vicini`: il suo compilatore serve solo per cambiarla (`ricostruisci.ps1`). Senza AVX2 si usa quella in Rust.
+
 L'eseguibile è in `target/release/`. Accanto gli servono le cartelle `runtime` e `modelli-base` dello zip.
 
 </details>

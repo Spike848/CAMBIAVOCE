@@ -13,7 +13,7 @@ name = "Cambiavoce"
 path = "src/main.rs"
 
 [workspace]
-members = [".", "crates/backcord-iced-kit"]
+members = [".", "crates/backcord-iced-kit", "crates/blood-vicini"]
 exclude = ["vendor"]
 resolver = "3"
 
@@ -32,6 +32,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 backcord-iced-kit = { path = "crates/backcord-iced-kit" }
+blood-vicini = { path = "crates/blood-vicini" }
 iced = { version = "=0.14.0", default-features = false, features = ["x11", "wayland", "image-without-codecs", "advanced", "crisp", "tokio", "tiny-skia", "wgpu", "web-colors"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-22"] }
 cpal = "0.15"

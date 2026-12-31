@@ -61,17 +61,20 @@ fn best_block(points: &[f32], dim: usize, centres: &[f32], norms: &[f32], first:
     best_block_plain(points, dim, centres, norms, first, best);
 }
 
-fn nearest_block(points: &[f32], dim: usize, centres: &[f32], norms: &[f32], out: &mut [u32]) {
-    let mut best = vec![(f32::MAX, 0u32); points.len() / dim];
-    best_block(points, dim, centres, norms, 0, &mut best);
-    for (o, b) in out.iter_mut().zip(&best) {
-        *o = b.1;
-    }
-}
+/// Points and centres a thread takes at a time: these centres stay in its
+/// core's cache while all these points go over them. With each centre read
+/// from memory for every 16 points, memory couldn't keep up.
+const POINTS: usize = 256;
+const CENTRES: usize = 256;
 
 /// For each row of `data`, its nearest row of `centres` (L2), on every
 /// core.
 pub fn nearest(data: &[f32], dim: usize, centres: &[f32], out: &mut [u32]) {
+    nearest_with(data, dim, centres, out, true);
+}
+
+/// `blood`: in Blood where the processor and the system allow it.
+fn nearest_with(data: &[f32], dim: usize, centres: &[f32], out: &mut [u32], blood: bool) {
     let norms: Vec<f32> = centres.chunks_exact(dim).map(|c| dot(c, c)).collect();
     let n = data.len() / dim;
     let threads = std::thread::available_parallelism().map_or(4, |t| t.get());
@@ -80,12 +83,43 @@ pub fn nearest(data: &[f32], dim: usize, centres: &[f32], out: &mut [u32]) {
     std::thread::scope(|scope| {
         for (part, part_out) in data.chunks(per * dim).zip(out.chunks_mut(per)) {
             scope.spawn(move || {
-                for (points, o) in part.chunks(16 * dim).zip(part_out.chunks_mut(16)) {
-                    nearest_block(points, dim, centres, norms, o);
+                for (points, o) in part.chunks(POINTS * dim).zip(part_out.chunks_mut(POINTS)) {
+                    let mut best = vec![(f32::MAX, 0u32); o.len()];
+                    for (i, (c, m)) in centres.chunks(CENTRES * dim).zip(norms.chunks(CENTRES)).enumerate() {
+                        let first = (i * CENTRES) as u32;
+                        let done = if blood { best_in_blood(points, dim, c, m, first, &mut best) } else { 0 };
+                        for (p, b) in points[done * dim..].chunks(16 * dim).zip(best[done..].chunks_mut(16)) {
+                            best_block(p, dim, c, m, first, b);
+                        }
+                    }
+                    for (o, b) in o.iter_mut().zip(&best) {
+                        *o = b.1;
+                    }
                 }
             });
         }
     });
+}
+
+/// `best_block` in Blood, for as many of the points as it takes (fours):
+/// how many it did, 0 where it can't run.
+fn best_in_blood(points: &[f32], dim: usize, centres: &[f32], norms: &[f32], first: u32, best: &mut [(f32, u32)]) -> usize {
+    const NONE: u32 = u32::MAX;
+    let n = best.len() / 4 * 4;
+    let mut far = [f32::MAX; POINTS];
+    let mut which = [NONE; POINTS];
+    for (f, b) in far.iter_mut().zip(&best[..n]) {
+        *f = b.0;
+    }
+    if n == 0 || !blood_vicini::nearest(&points[..n * dim], centres, norms, dim, &mut far[..n], &mut which[..n]) {
+        return 0;
+    }
+    for ((b, f), w) in best.iter_mut().zip(&far[..n]).zip(&which[..n]) {
+        if *w != NONE {
+            *b = (*f, first + w);
+        }
+    }
+    n
 }
 
 /// The file read as it goes, never whole in memory: the lists are most of
@@ -295,5 +329,68 @@ impl Index {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(seed: u32, n: usize) -> Vec<f32> {
+        let mut s = seed | 1;
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                s as f32 / u32::MAX as f32 - 0.5
+            })
+            .collect()
+    }
+
+    /// Both ways, whole and odd sizes, against every distance worked out in f64.
+    #[test]
+    fn nearest_is_the_nearest() {
+        for (n, k, dim) in [(1, 1, 768), (70, 7, 30), (67, 300, 768), (533, 521, 48), (3, 9, 5)] {
+            let (points, centres) = (rows(7, n * dim), rows(99, k * dim));
+            let exact: Vec<u32> = points
+                .chunks_exact(dim)
+                .map(|p| {
+                    let d = |c: &[f32]| p.iter().zip(c).map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2)).sum::<f64>();
+                    let all: Vec<f64> = centres.chunks_exact(dim).map(d).collect();
+                    (0..k).min_by(|&a, &b| all[a].total_cmp(&all[b])).unwrap() as u32
+                })
+                .collect();
+            for blood in [false, true] {
+                let mut out = vec![u32::MAX; n];
+                nearest_with(&points, dim, &centres, &mut out, blood);
+                assert_eq!(out, exact, "{n} punti, {k} centri, dimensione {dim}, Blood {blood}");
+            }
+        }
+    }
+
+    /// On Windows with AVX2 Blood does the work, not the way round it.
+    #[test]
+    fn blood_answers_where_it_can() {
+        let (p, c) = (rows(3, 4 * 16), rows(5, 2 * 16));
+        let norms: Vec<f32> = c.chunks_exact(16).map(|c| dot(c, c)).collect();
+        let done = blood_vicini::nearest(&p, &c, &norms, 16, &mut [f32::MAX; 4], &mut [0; 4]);
+        assert_eq!(done, blood_vicini::able());
+        // Sizes that don't agree are refused.
+        assert!(!blood_vicini::nearest(&p[1..], &c, &norms, 16, &mut [f32::MAX; 4], &mut [0; 4]));
+    }
+
+    /// cargo test --release -- --ignored --nocapture tempo
+    #[test]
+    #[ignore = "misura"]
+    fn tempo() {
+        let (n, k, dim) = (20_000, 2_000, 768);
+        let (points, centres) = (rows(7, n * dim), rows(99, k * dim));
+        let mut out = vec![0; n];
+        for blood in [false, true, false, true] {
+            let t = std::time::Instant::now();
+            nearest_with(&points, dim, &centres, &mut out, blood);
+            println!("{n} punti, {k} centri, Blood {blood}: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+        }
     }
 }

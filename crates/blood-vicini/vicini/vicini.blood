@@ -1,0 +1,109 @@
+namespace vicini
+
+@inline(always)
+priv fn at(x: [f32], i: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(x, i) }
+
+@inline(always)
+priv fn madd(a: simd<f32, 8>, b: simd<f32, 8>, c: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.fma(a, b, c) }
+
+/// The dot products of one row with four others, 24 numbers a turn.
+@inline(always)
+@overflow(wrap)
+priv fn dot4(c: [f32], p0: [f32], p1: [f32], p2: [f32], p3: [f32], n: u64) -> (f32, f32, f32, f32) {
+    let z = std.simd.f32x8.splat(0.0f32)
+    let a0 = z
+    let a1 = z
+    let a2 = z
+    let b0 = z
+    let b1 = z
+    let b2 = z
+    let c0 = z
+    let c1 = z
+    let c2 = z
+    let d0 = z
+    let d1 = z
+    let d2 = z
+    let i: u64 = 0u64
+    while i + 24u64 <= n {
+        let cc = c[i..i + 24u64]
+        let q0 = p0[i..i + 24u64]
+        let q1 = p1[i..i + 24u64]
+        let q2 = p2[i..i + 24u64]
+        let q3 = p3[i..i + 24u64]
+        let x = at(cc, 0u64)
+        let y = at(cc, 8u64)
+        let w = at(cc, 16u64)
+        a0 = madd(x, at(q0, 0u64), a0)
+        a1 = madd(y, at(q0, 8u64), a1)
+        a2 = madd(w, at(q0, 16u64), a2)
+        b0 = madd(x, at(q1, 0u64), b0)
+        b1 = madd(y, at(q1, 8u64), b1)
+        b2 = madd(w, at(q1, 16u64), b2)
+        c0 = madd(x, at(q2, 0u64), c0)
+        c1 = madd(y, at(q2, 8u64), c1)
+        c2 = madd(w, at(q2, 16u64), c2)
+        d0 = madd(x, at(q3, 0u64), d0)
+        d1 = madd(y, at(q3, 8u64), d1)
+        d2 = madd(w, at(q3, 16u64), d2)
+        i = i + 24u64
+    }
+    while i + 8u64 <= n {
+        let x = at(c, i)
+        a0 = madd(x, at(p0, i), a0)
+        b0 = madd(x, at(p1, i), b0)
+        c0 = madd(x, at(p2, i), c0)
+        d0 = madd(x, at(p3, i), d0)
+        i = i + 8u64
+    }
+    let s0 = std.simd.f32x8.reduce_add(a0 + a1 + a2)
+    let s1 = std.simd.f32x8.reduce_add(b0 + b1 + b2)
+    let s2 = std.simd.f32x8.reduce_add(c0 + c1 + c2)
+    let s3 = std.simd.f32x8.reduce_add(d0 + d1 + d2)
+    while i < n {
+        s0 = s0 + c[i] * p0[i]
+        s1 = s1 + c[i] * p1[i]
+        s2 = s2 + c[i] * p2[i]
+        s3 = s3 + c[i] * p3[i]
+        i = i + 1u64
+    }
+    (s0, s1, s2, s3)
+}
+
+/// For each point (rows of `dim`, as many as a multiple of four), its nearest centre: the smallest |c|2 - 2 p.c.
+/// `far` and `which` hold the best so far. 1 when done, 0 when the sizes don't fit.
+@export("suono_vicini")
+@overflow(wrap)
+pub fn vicini(points: [f32], centres: [f32], norms: [f32], dim: u64, mut far: [f32], mut which: [u32]) -> u32 {
+    let n = far.len()
+    let k = norms.len()
+    if dim == 0u64 || n % 4u64 != 0u64 || which.len() != n || points.len() != n * dim || centres.len() != k * dim { return 0u32 }
+    let from: u64 = 0u64
+    while from < k {
+        let to = std.num.min(from + 8u64, k)
+        let p: u64 = 0u64
+        while p < n {
+            let p0 = points[p * dim..(p + 1u64) * dim]
+            let p1 = points[(p + 1u64) * dim..(p + 2u64) * dim]
+            let p2 = points[(p + 2u64) * dim..(p + 3u64) * dim]
+            let p3 = points[(p + 3u64) * dim..(p + 4u64) * dim]
+            let c = from
+            while c < to {
+                let s = dot4(centres[c * dim..(c + 1u64) * dim], p0, p1, p2, p3, dim)
+                let m = norms[c]
+                let id = c.to_u32()
+                let e0 = m - 2.0f32 * s.0
+                let e1 = m - 2.0f32 * s.1
+                let e2 = m - 2.0f32 * s.2
+                let e3 = m - 2.0f32 * s.3
+                if e0 < far[p] { far[p] = e0; which[p] = id }
+                if e1 < far[p + 1u64] { far[p + 1u64] = e1; which[p + 1u64] = id }
+                if e2 < far[p + 2u64] { far[p + 2u64] = e2; which[p + 2u64] = id }
+                if e3 < far[p + 3u64] { far[p + 3u64] = e3; which[p + 3u64] = id }
+                c = c + 1u64
+            }
+            p = p + 4u64
+        }
+        from = to
+    }
+    1u32
+}

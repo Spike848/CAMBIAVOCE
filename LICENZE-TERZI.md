@@ -20,6 +20,7 @@ Il codice di Cambiavoce è di pubblico dominio (vedi LICENSE). Queste parti sono
 | DirectML | `runtime/DirectML.dll` | Microsoft Software License Terms, in `licenze/` |
 | HuBERT/ContentVec, nella versione usata da RVC | `modelli-base/hubert_*.onnx` | MIT, Copyright (c) Facebook, Inc. and its affiliates |
 | [RMVPE](https://github.com/Dream-High/RMVPE) | `modelli-base/rmvpe.onnx` | Apache 2.0, in `licenze/`; convertito in ONNX |
+| Pezzi della libreria del linguaggio [Blood](https://blood-lang.org) | dentro `Cambiavoce.exe`, da `crates/blood-vicini/vicini.lib` | MIT, Copyright (c) 2026 Anomaly, e altre in `crates/blood-vicini/LICENZE.txt` |
 
 Le librerie Rust usate sono elencate in `Cargo.lock`, ognuna con la sua licenza.
 

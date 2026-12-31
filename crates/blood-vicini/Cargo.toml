@@ -1,0 +1,8 @@
+[package]
+name = "blood-vicini"
+description = "Il centro più vicino a ogni punto, scritto in Blood: per costruire l'index di una voce"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+links = "vicini"
