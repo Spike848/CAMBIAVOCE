@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 84" role="img" aria-label="Scarica Cambiavoce per Windows">
-  <rect x="1.5" y="1.5" width="417" height="81" rx="16" fill="#0b0b0b" stroke="#6e6e6e" stroke-width="1.5"/>
-  <g fill="#fff">
+  <rect x="1.5" y="1.5" width="417" height="81" rx="16" fill="#160507" stroke="#d4122e" stroke-width="1.5"/>
+  <g fill="#ff3b52">
     <rect x="28" y="35" width="4" height="14" rx="2"><animate attributeName="height" values="14;40;14" dur="1.10s" repeatCount="indefinite"/><animate attributeName="y" values="35;22;35" dur="1.10s" repeatCount="indefinite"/></rect>
     <rect x="36" y="27" width="4" height="30" rx="2"><animate attributeName="height" values="30;29;30" dur="1.23s" repeatCount="indefinite"/><animate attributeName="y" values="27;27.5;27" dur="1.23s" repeatCount="indefinite"/></rect>
     <rect x="44" y="32" width="4" height="20" rx="2"><animate attributeName="height" values="20;36;20" dur="1.36s" repeatCount="indefinite"/><animate attributeName="y" values="32;24;32" dur="1.36s" repeatCount="indefinite"/></rect>

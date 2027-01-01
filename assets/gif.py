@@ -10,8 +10,8 @@ from PIL import Image, ImageDraw
 # nome: (ritaglio in punti della finestra o None, larghezza della GIF)
 SCENE = {
     "dal-vivo": (None, 1180),
-    "ritardo": ((0, 375, 1000, 600), 1000),
-    "tonalita": ((620, 57, 1000, 457), 760),
+    "ritardo": ((0, 375, 1000, 755), 1000),
+    "tonalita": ((620, 57, 1000, 470), 760),
     "addestra": ((0, 57, 580, 640), 760),
 }
 FRECCIA = [(0, 0), (0, 17), (4, 13.4), (6.8, 19.6), (9.6, 18.4), (6.9, 12.4), (12.2, 12.2)]

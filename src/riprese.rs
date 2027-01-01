@@ -98,7 +98,9 @@ impl Reel {
         for (x, by) in [(self.size.width - 190.0, self.scroll), (200.0, self.scroll_left)] {
             if by > 0.0 {
                 ui.point_at(Point::new(x, 200.0));
-                let _ = ui.simulate([Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -by } })]);
+                // The first move only begins the gesture, the list holds back 8 px of the next.
+                let moved = |y| Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Pixels { x: 0.0, y } });
+                let _ = ui.simulate([moved(-1.0), moved(-by - 8.0), Event::Window(iced::window::Event::RedrawRequested(Instant::now()))]);
             }
         }
         ui.point_at(self.at);

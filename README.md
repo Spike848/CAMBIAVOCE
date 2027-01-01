@@ -1,10 +1,10 @@
 <h1 align="center">CAMBIAVOCE</h1>
 
 <p align="center">
-  <a href="https://github.com/Spike848/CAMBIAVOCE/releases/latest"><img src="https://img.shields.io/github/v/release/Spike848/CAMBIAVOCE?style=flat-square&color=ffffff&label=versione" alt="versione"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-ffffff?style=flat-square" alt="Windows 10 / 11">
-  <img src="https://img.shields.io/badge/voci-RVC%20%7C%20Beatrice-ffffff?style=flat-square" alt="voci RVC e Beatrice">
-  <img src="https://img.shields.io/badge/scritto%20in-Rust-ffffff?style=flat-square" alt="scritto in Rust">
+  <a href="https://github.com/Spike848/CAMBIAVOCE/releases/latest"><img src="https://img.shields.io/github/v/release/Spike848/CAMBIAVOCE?style=flat-square&color=d4122e&label=versione" alt="versione"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-d4122e?style=flat-square" alt="Windows 10 / 11">
+  <img src="https://img.shields.io/badge/voci-RVC%20%7C%20Beatrice-d4122e?style=flat-square" alt="voci RVC e Beatrice">
+  <img src="https://img.shields.io/badge/scritto%20in-Rust-d4122e?style=flat-square" alt="scritto in Rust">
 </p>
 
 <h3 align="center">Parli tu. Esce un altro.</h3>
@@ -45,6 +45,8 @@
   <sub><b>Più veloce o più pulito? Decidi tu.</b> Quattro modalità, e il ritardo sempre sotto gli occhi.</sub>
 </p>
 
+Dalla 0.10.0 è nera e sangue: il cuore batte con il tuo microfono. Sta fermo quando l'app non è in primo piano, o se hai spento le animazioni di Windows.
+
 ## Perché ti piacerà
 
 - **Le voci che hai già**: apre i modelli RVC v1 e v2 (`.pth`) e trova da solo il loro `.index`.
@@ -76,7 +78,7 @@ Servono Rust 1.97 e gli strumenti C++ di Visual Studio 2022.
 cargo build --release
 ```
 
-La ricerca dei vicini per l'index è scritta in [Blood](https://blood-lang.org) e sta già compilata in `crates/blood-vicini`: il suo compilatore serve solo per cambiarla (`ricostruisci.ps1`). Senza AVX2 si usa quella in Rust.
+La ricerca dei vicini per l'index e il sangue della finestra sono scritti in [Blood](https://blood-lang.org) e stanno già compilati in `crates/blood-vicini`: il suo compilatore serve solo per cambiarli (`ricostruisci.ps1`). Senza AVX2 si usano le versioni in Rust.
 
 L'eseguibile è in `target/release/`. Accanto gli servono le cartelle `runtime` e `modelli-base` dello zip.
 
