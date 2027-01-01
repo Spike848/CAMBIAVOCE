@@ -490,6 +490,8 @@ struct App {
     /// The blood of the header, and the heart beside the state.
     header_blood: vein::Vein,
     heart: vein::Vein,
+    /// Blood that stays: under the header, on the sidebar, at the bottom.
+    dried: [vein::Vein; 3],
     open: Option<Drop>,
     voices: Vec<String>,
     inputs: Vec<String>,
@@ -934,6 +936,7 @@ impl App {
             icons: Icons::default(),
             header_blood: vein::Vein::default(),
             heart: vein::Vein::default(),
+            dried: Default::default(),
             open: None,
             voices: list_voices(),
             inputs: Vec::new(),
@@ -2122,7 +2125,7 @@ impl App {
         }
         let level = engine::LEVEL_DB.load(Ordering::Relaxed);
         // It beats with the voice.
-        let heart = blood_vicini::sangue::Look { film: 0.0, drops: 0.6, heart: (42.0, 34.0), size: 56.0, cell: 1.5, ..Default::default() };
+        let heart = blood_vicini::sangue::Look { film: 0.0, drops: 0.6, heart: (42.0, 47.0), size: 60.0, cell: 1.0, ..Default::default() };
         let mut state = vec![
             section(theme, "Stato"),
             row![
@@ -2593,7 +2596,7 @@ impl App {
         )
         .padding(Padding { top: 10.0, bottom: 10.0, left: 18.0, right: 18.0 })
         .width(Length::Fill);
-        let blood = blood_vicini::sangue::Look { film: 5.0, heart: (28.0, 27.0), size: 28.0, cell: 1.0, ..Default::default() };
+        let blood = blood_vicini::sangue::Look { film: 7.0, drops: 1.8, heart: (25.0, 30.0), size: 36.0, cell: 1.0, ..Default::default() };
         let header = ground(vein::over(&self.header_blood, blood, header), theme.stage).width(Length::Fill);
         let left = ground(scrollable(container(main).padding(18).width(Length::Fill)).height(Length::Fill), theme.stage)
             .width(Length::Fill)
@@ -2610,7 +2613,7 @@ impl App {
         .height(Length::Fill);
         let divider = ground(Space::new(), theme.line).width(1).height(Length::Fill);
         let ink = theme.text;
-        container(column![header, form::rule(theme), row![left, divider, right].height(Length::Fill)])
+        container(column![header, form::rule(theme), vein::dried(&self.dried[2], 0.0, 6.0, row![vein::dried(&self.dried[0], 4.0, 0.0, left), divider, vein::dried(&self.dried[1], 4.5, 0.0, right)].height(Length::Fill))])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| container::Style {

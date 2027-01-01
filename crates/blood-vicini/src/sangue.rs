@@ -1,5 +1,5 @@
-//! Living blood: a film that drips from the top edge, drops, and a heart that
-//! beats harder and faster with the sound. The liquid is painted in Blood
+//! Living blood: a film that drips from the top edge, drops, a pool, and a
+//! heart as in a chest, that bleeds and beats harder and faster with the sound. The liquid is painted in Blood
 //! (`sangue/`), only on Windows with x86-64-v3; elsewhere [`Vein`] draws a
 //! heart that stands still. No window and no toolkit here: only cells.
 
@@ -25,8 +25,10 @@ pub struct Look {
     /// Drops per second at rest.
     pub drops: f32,
     pub heart: (f32, f32),
-    /// Width of the heart (0: none).
+    /// Width of the heart (0: none); it reaches 0.7 of it up and 0.5 down.
     pub size: f32,
+    /// Depth of the pool along the bottom (0: none).
+    pub pool: f32,
     /// Where drops break (0: they fall out of sight).
     pub floor: f32,
     /// Side of a cell.
@@ -37,7 +39,7 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { film: 8.0, drops: 1.0, heart: (0.0, 0.0), size: 0.0, floor: 0.0, cell: 2.0, beats: 62.0 }
+        Self { film: 8.0, drops: 1.0, heart: (0.0, 0.0), size: 0.0, pool: 0.0, floor: 0.0, cell: 2.0, beats: 62.0 }
     }
 }
 
@@ -105,7 +107,7 @@ impl Vein {
             s[0] = 1.0 + ((area.0 as usize * 31 + area.1 as usize) % 997) as f32;
             (s[2], s[3], s[4]) = (look.heart.0 * k, look.heart.1 * k, look.size * k * 0.83);
             (s[5], s[6], s[8]) = (look.film * k, look.drops, -1.0);
-            (s[9], s[10]) = (look.floor * k, look.beats);
+            (s[9], s[10], s[11]) = (look.floor * k, look.beats, look.pool * k);
             // Paint it all again.
             s[23] = 0.0;
             if fresh {
@@ -199,18 +201,41 @@ impl Vein {
     }
 }
 
-/// Without the liquid: a thin film and a heart.
+/// The big parts of the heart, as in sangue.blood: from x, y to x, y, and the
+/// radius at both ends.
+const TUBES: [[f32; 6]; 14] = [
+    [-0.07, 0.08, 0.22, 0.43, 0.310, 0.130],
+    [0.11, 0.04, 0.29, 0.47, 0.270, 0.100],
+    [-0.33, -0.14, -0.32, 0.08, 0.170, 0.150],
+    [0.31, -0.16, 0.23, -0.19, 0.090, 0.060],
+    [-0.08, -0.10, -0.13, -0.40, 0.115, 0.115],
+    [-0.13, -0.40, -0.04, -0.53, 0.115, 0.110],
+    [-0.04, -0.53, 0.18, -0.48, 0.110, 0.095],
+    [-0.13, -0.52, -0.19, -0.80, 0.056, 0.050],
+    [0.00, -0.58, -0.01, -0.84, 0.046, 0.040],
+    [0.10, -0.55, 0.15, -0.80, 0.048, 0.042],
+    [0.02, -0.04, 0.15, -0.33, 0.125, 0.105],
+    [0.17, -0.33, 0.42, -0.43, 0.085, 0.070],
+    [-0.32, -0.16, -0.31, -0.66, 0.095, 0.085],
+    [-0.30, 0.10, -0.31, 0.45, 0.085, 0.080],
+];
+
+/// Without the liquid: a thin film, a flat pool and the outline of the heart.
 fn still(cells: &mut [u32], width: usize, look: &Look) {
     let film = look.film * 0.5 / look.cell;
+    let dry = (cells.len() / width) as f32 - look.pool / look.cell;
     let (cx, cy) = (look.heart.0 / look.cell, look.heart.1 / look.cell);
-    let half = look.size * 0.5 / look.cell;
+    let size = look.size * 0.83 / look.cell;
     for (i, c) in cells.iter_mut().enumerate() {
         let (x, y) = ((i % width) as f32 + 0.5, (i / width) as f32 + 0.5);
-        // (x² + y² - 1)³ = x² y³
-        let (u, v) = ((x - cx) / half * 1.15, (cy - y) / half * 1.15 + 0.1);
-        let q = u * u + v * v - 1.0;
-        let heart = half > 0.0 && q * q * q - u * u * v * v * v <= 0.0;
-        *c = if y < film || heart { 0xffdc1f3a } else { 0 };
+        let (u, v) = ((x - cx) / size, (y - cy) / size);
+        let heart = size > 0.0
+            && TUBES.iter().any(|[ax, ay, bx, by, ra, rb]| {
+                let (dx, dy) = (bx - ax, by - ay);
+                let t = (((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                (u - ax - t * dx).hypot(v - ay - t * dy) < ra + t * (rb - ra)
+            });
+        *c = if y < film || y > dry || heart { 0xffdc1f3a } else { 0 };
     }
 }
 
@@ -281,6 +306,29 @@ mod tests {
             let edges = line.windows(2).filter(|p| (p[0] == 0) != (p[1] == 0)).count();
             assert!(edges < w / 12, "{edges} edges in a row: a comb");
         }
+    }
+
+    #[test]
+    fn a_pool_lies_along_the_bottom() {
+        let mut v = Vein::default();
+        v.set((320.0, 60.0), Look { film: 0.0, drops: 0.0, pool: 8.0, cell: 1.0, ..Look::default() });
+        let (w, h) = v.size();
+        let cells = v.cells().0;
+        assert!(cells[(h - 2) * w..(h - 1) * w].iter().all(|c| c >> 24 == 255));
+        assert!(cells[..(h - 16) * w].iter().all(|c| *c == 0));
+    }
+
+    #[test]
+    fn the_heart_is_no_playing_card() {
+        // Vessels stand above it on both sides, and its tip points to the right.
+        let mut v = Vein::default();
+        v.set((160.0, 200.0), Look { film: 0.0, drops: 0.0, heart: (80.0, 110.0), size: 100.0, cell: 1.0, ..Look::default() });
+        let (w, _) = v.size();
+        let still_there = |cells: &[u32], x: usize, y: usize| cells[y * w + x] >> 24 == 255;
+        let cells = v.cells().0.to_vec();
+        assert!(still_there(&cells, 53, 65), "vena cava");
+        assert!(still_there(&cells, 80, 48), "aorta");
+        assert!(still_there(&cells, 102, 145) && !still_there(&cells, 66, 152), "punta");
     }
 
     #[test]

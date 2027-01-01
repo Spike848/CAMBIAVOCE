@@ -90,18 +90,39 @@ impl Kept {
 /// `child` over an area of blood. What the heart is over is left empty by
 /// the child.
 pub fn over<'a, M: 'a>(vein: &'a Vein, look: Look, child: impl Into<Element<'a, M, iced::Theme, Renderer>>) -> Element<'a, M, iced::Theme, Renderer> {
-    Wrap::new(child, Under { vein, look }).into()
+    Wrap::new(child, Under { vein, look, place: Place::Whole }).into()
+}
+
+/// `child` over blood that ran there and stays: hanging from its top edge,
+/// or a pool at its bottom. Painted once.
+pub fn dried<'a, M: 'a>(vein: &'a Vein, film: f32, pool: f32, child: impl Into<Element<'a, M, iced::Theme, Renderer>>) -> Element<'a, M, iced::Theme, Renderer> {
+    let look = Look { film, pool, drops: 0.0, cell: 1.0, ..Look::default() };
+    let place = if film > 0.0 { Place::Top(film * 6.5 + 2.0) } else { Place::Bottom(pool * 2.0 + 2.0) };
+    Wrap::new(child, Under { vein, look, place }).into()
+}
+
+/// How much of the child has blood under it; only the whole is alive.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Whole,
+    Top(f32),
+    Bottom(f32),
 }
 
 struct Under<'a> {
     vein: &'a Vein,
     look: Look,
+    place: Place,
 }
 
 impl<M> Hooks<M> for Under<'_> {
     type State = backcord_iced_kit::widgets::Stateless;
 
     fn update(&mut self, _: &mut Self::State, event: &Event, at: At, shell: &mut Shell<'_, M>, child: &mut Inner<'_, '_, M>) {
+        if self.place != Place::Whole {
+            child.update(shell);
+            return;
+        }
         let mut kept = self.vein.0.borrow_mut();
         let now = Instant::now();
         match event {
@@ -140,9 +161,19 @@ impl Under<'_> {
     fn paint(&self, renderer: &mut Renderer, at: At) {
         let kept = &mut *self.vein.0.borrow_mut();
         let (now, level) = (Instant::now(), level());
-        kept.blood.set((at.bounds.width, at.bounds.height), self.look);
-        let pointer = at.cursor.position_in(at.bounds).map(|p| (p.x, p.y));
-        if let Some(wait) = kept.pace(now, level) {
+        let mut bounds = at.bounds;
+        match self.place {
+            Place::Whole => {}
+            Place::Top(tall) => bounds.height = tall.min(bounds.height),
+            Place::Bottom(tall) => {
+                let tall = tall.min(bounds.height);
+                bounds.y += bounds.height - tall;
+                bounds.height = tall;
+            }
+        }
+        kept.blood.set((bounds.width, bounds.height), self.look);
+        let pointer = at.cursor.position_in(bounds).map(|p| (p.x, p.y));
+        if let Some(wait) = kept.pace(now, level).filter(|_| self.place == Place::Whole) {
             if let Some(at) = pointer.filter(|_| std::mem::take(&mut kept.press)) {
                 kept.blood.splash(at, 12, 110.0);
             }
@@ -180,10 +211,10 @@ impl Under<'_> {
         }
         kept.pieces.truncate(places().count());
         let cell = self.look.cell;
-        renderer.with_layer(at.bounds, |renderer| {
+        renderer.with_layer(bounds, |renderer| {
             for ((x, y), handle) in places().zip(&kept.pieces) {
                 let place = Rectangle::new(
-                    Point::new(at.bounds.x + x as f32 * cell, at.bounds.y + y as f32 * cell),
+                    Point::new(bounds.x + x as f32 * cell, bounds.y + y as f32 * cell),
                     Size::new((width - x).min(PIECE.0) as f32 * cell, (height - y).min(PIECE.1) as f32 * cell),
                 );
                 renderer.draw_image(
@@ -196,7 +227,7 @@ impl Under<'_> {
                         snap: true,
                     },
                     place,
-                    at.bounds,
+                    bounds,
                 );
             }
         });

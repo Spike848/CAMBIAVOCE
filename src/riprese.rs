@@ -64,6 +64,7 @@ impl Reel {
             icons: Icons::default(),
             header_blood: vein::Vein::default(),
             heart: vein::Vein::default(),
+            dried: Default::default(),
             open: None,
             voices: VOICES.map(str::to_owned).to_vec(),
             inputs: vec!["Microfono (USB Audio)".to_owned()],
