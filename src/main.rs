@@ -14,7 +14,6 @@ mod pth;
 mod resample;
 #[cfg(test)]
 mod riprese;
-mod vein;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -488,13 +487,6 @@ struct App {
     saved: Saved,
     theme: Theme,
     icons: Icons,
-    /// The blood of the header, and the heart beside the state.
-    header_blood: vein::Vein,
-    heart: vein::Vein,
-    /// Blood that stays: under the header, on the sidebar, at the bottom, on
-    /// the voices, on the switch's panel, on the guide and on the box first
-    /// in the page.
-    dried: [vein::Vein; 7],
     open: Option<Drop>,
     voices: Vec<String>,
     inputs: Vec<String>,
@@ -537,12 +529,12 @@ struct App {
     dropouts: Dropouts,
 }
 
-/// The look: black and blood. Red is what's chosen, lit or live; orange only
+/// The look: black and red. Red is what's chosen, lit or live; orange only
 /// what went wrong.
-fn sanguigno() -> Theme {
+fn rosso() -> Theme {
     let c = |hex: u32| Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
     let a = |hex: u32, alpha: f32| Color { a: alpha, ..c(hex) };
-    let mut t = Theme::new("sangue", true);
+    let mut t = Theme::new("rosso", true);
     t.rail = c(0x0a0a0a);
     t.sidebar = c(0x121010);
     t.panel = c(0x121010);
@@ -600,6 +592,20 @@ fn sanguigno() -> Theme {
     t.worked_out()
 }
 
+/// The app's icon, beside its name: one handle, so it's sent to the card once.
+static ICON: std::sync::LazyLock<iced::widget::image::Handle> =
+    std::sync::LazyLock::new(|| {
+        // As the renderer wants them: premultiplied BGRA, see its raster.rs.
+        let mut pixels = include_bytes!("../assets/icona-64.rgba").to_vec();
+        for p in pixels.chunks_exact_mut(4) {
+            let a = u16::from(p[3]);
+            let [r, g, b] = [p[0], p[1], p[2]].map(|c| ((u16::from(c) * a + 127) / 255) as u8);
+            p[..3].copy_from_slice(&[b, g, r]);
+        }
+        backcord_iced_kit::canvas::finish(&mut pixels);
+        iced::widget::image::Handle::from_rgba(64, 64, pixels)
+    });
+
 /// The words on what is on right now.
 const LIVE: Color = Color::from_rgb8(0xff, 0x6f, 0x86);
 
@@ -611,33 +617,6 @@ fn section<'a>(theme: &Theme, title: impl text::IntoFragment<'a>) -> Element<'a,
 /// What something does, under it: small and grey.
 fn hint<'a>(theme: &Theme, words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(words).size(12.5).color(theme.muted).width(Length::Fill).into()
-}
-
-/// A framed box blood has run on.
-fn wet<'a>(theme: &Theme, vein: &'a vein::Vein, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    vein::dried(vein, (4.0, 0.0), 6.0, boxed(theme, body))
-}
-
-/// The heart beside a state, as tall as the room there is: what the page
-/// holds besides takes about `used` of the window's height.
-fn heart<'a>(vein: &'a vein::Vein, window: Size, used: f32) -> Element<'a, Message> {
-    // Beside it the words keep 260: the sidebar, its line, the page's edges
-    // and the gap take 435 of the width.
-    let wide = ((window.width - 435.0 - 260.0 - 16.0) / 0.89 + 6.0) * 1.23 / 0.92;
-    let tall = (window.height - used).min(wide).clamp(92.0, 340.0).floor();
-    // From its tip to the arteries' ends it's 1.23 of its size; under the
-    // tip there's room for a drop to fall.
-    let size = tall * 0.92 / 1.23 - 6.0;
-    let wide = (size * 0.89 + 16.0).ceil();
-    let look = blood_vicini::sangue::Look {
-        film: 0.0,
-        drops: 0.8,
-        heart: (wide / 2.0 + size * 0.012, 7.0 + size * 0.73),
-        size,
-        cell: if tall < 150.0 { 1.0 } else { 2.0 },
-        ..Default::default()
-    };
-    vein::over(vein, look, Space::new().width(wide).height(tall)).into()
 }
 
 /// A framed box.
@@ -777,6 +756,20 @@ fn index_words(chosen: Option<&str>, file: Option<&str>, rate: u8, named: bool, 
     }
 }
 
+/// The window in front is this program's.
+fn in_front() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        let mut process = 0;
+        // SAFETY: both only read; a window gone meanwhile leaves the id at 0.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+        process == std::process::id()
+    }
+    #[cfg(not(windows))]
+    true
+}
+
 /// Whether a tick has something to show: each one draws the whole page
 /// again. Every second it does anyway, for what isn't looked at here.
 fn news() -> bool {
@@ -785,7 +778,7 @@ fn news() -> bool {
     let job = addestra::snapshot();
     let seen = (
         // Behind another window nobody sees the bar move.
-        if vein::in_front() { level } else { 0 },
+        if in_front() { level } else { 0 },
         engine::ON.load(Ordering::Relaxed),
         engine::STATE.load(Ordering::Relaxed),
         job.finished,
@@ -803,14 +796,14 @@ fn news() -> bool {
 /// A progress bar: the accent over the sunken ground.
 fn bar<'a>(theme: &Theme, p: f32) -> Element<'a, Message> {
     let done = (p.clamp(0.0, 1.0) * 1000.0).round() as u16;
-    // Dark where it comes from, fresh where it gets to.
-    let blood = iced::gradient::Linear::new(iced::Degrees(90.0)).add_stop(0.0, theme.reply_spine).add_stop(1.0, theme.accent_hover);
+    // Dark where it comes from, bright where it gets to.
+    let fade = iced::gradient::Linear::new(iced::Degrees(90.0)).add_stop(0.0, theme.reply_spine).add_stop(1.0, theme.accent_hover);
     let ground = theme.field;
     let fill = container(Space::new())
         .width(Length::FillPortion(done.max(1)))
         .height(8)
         .style(move |_| container::Style {
-            background: Some(iced::Background::Gradient(blood.into())),
+            background: Some(iced::Background::Gradient(fade.into())),
             border: Border::default().rounded(4),
             ..container::Style::default()
         });
@@ -990,11 +983,8 @@ impl App {
         normalize(&mut saved);
         let mut app = Self {
             saved,
-            theme: sanguigno(),
+            theme: rosso(),
             icons: Icons::default(),
-            header_blood: vein::Vein::default(),
-            heart: vein::Vein::default(),
-            dried: Default::default(),
             open: None,
             voices: list_voices(),
             inputs: Vec::new(),
@@ -1693,7 +1683,7 @@ impl App {
     }
 
     fn training_view<'a>(&'a self, look: Look<'a>) -> (Element<'a, Message>, Element<'a, Message>, Element<'a, Message>) {
-        let (theme, window) = (look.theme, look.window);
+        let theme = look.theme;
         let s = &self.saved;
         let job = addestra::snapshot();
         let ready = self.env.0;
@@ -1726,9 +1716,8 @@ impl App {
             .spacing(8)
             .into()
         } else {
-            wet(
+            boxed(
                 theme,
-                &self.dried[6],
                 column![
                     section(theme, "1 · Preparazione (una volta sola)"),
                     text("Prima di addestrare va preparato l'ambiente").size(17).color(theme.text),
@@ -1971,16 +1960,7 @@ impl App {
                 progress.push(hint(theme, job.detail.clone()));
             }
         }
-        // The heart is beside what it's doing; the log, when there's one, takes
-        // the room.
-        let used = if job.log.is_empty() { if env_ready { 560.0 } else { 660.0 } } else { window.height };
-        let mut progress = vec![
-            section(theme, "Avanzamento"),
-            row![heart(&self.heart, window, if self.guide { window.height } else { used }), form::group(progress)]
-                .spacing(18)
-                .align_y(Alignment::Center)
-                .into(),
-        ];
+        let mut progress = vec![section(theme, "Avanzamento"), form::group(progress)];
         if !job.log.is_empty() {
             let lines = job.log.iter().rev().take(18).rev().fold(column![].spacing(2), |c, line| {
                 c.push(text(line.clone()).size(12).color(theme.muted))
@@ -2160,9 +2140,8 @@ impl App {
             );
         }
         let voices: Element<'_, Message> = if self.voices.is_empty() {
-            wet(
+            boxed(
                 theme,
-                &self.dried[3],
                 column![
                     text("Nessuna voce, per ora").size(17).color(theme.text),
                     hint(theme, "Aggiungi un file .pth (con il suo .index, se c'è) con «Aggiungi voce…», oppure addestrane una nella scheda «Addestra una voce»."),
@@ -2171,7 +2150,7 @@ impl App {
                 .align_x(Alignment::Center),
             )
         } else {
-            wet(theme, &self.dried[3], list)
+            boxed(theme, list)
         };
         let index = self.index_path();
         // Once loaded, the engine's line on the voice says whether it took
@@ -2245,17 +2224,7 @@ impl App {
         if level < -70 {
             state.push(hint(theme, "Parla: la barra del microfono deve muoversi. Se resta ferma, a destra scegli un altro microfono."));
         }
-        // It beats with the voice, beside its state. The page's other parts:
-        // the header, the titles and buttons, then the voices.
-        let list = if self.voices.is_empty() { 74.0 } else { 26.0 + 37.0 * self.voices.len() as f32 };
-        let crowded = self.guide || (!s.first_run_done && (self.first_run || s.output.is_none()));
-        let state = column![
-            section(theme, "Stato"),
-            row![heart(&self.heart, window, if crowded { window.height } else { 300.0 + list }), form::group(state)]
-                .spacing(18)
-                .align_y(Alignment::Center),
-        ]
-        .spacing(8);
+        let state = column![section(theme, "Stato"), form::group(state)].spacing(8);
         let mut top: Vec<Element<'_, Message>> = Vec::new();
         if !s.first_run_done && (self.first_run || s.output.is_none()) {
             let line = |state: &'static str, ink: Color, title: &'static str| -> Element<'_, Message> {
@@ -2320,7 +2289,7 @@ impl App {
                     discord_hint(s.output.as_deref(), &self.outputs, &self.inputs)
                 ),
             ));
-            top.push(wet(theme, &self.dried[6], column(parts).spacing(6)));
+            top.push(boxed(theme, column(parts).spacing(6)));
         }
         let adding = row![
             action(theme, "Aggiungi voce…", Kind::Plain, (!self.copying).then_some(Message::AddVoice)).small(),
@@ -2635,9 +2604,8 @@ impl App {
                 c.push(text(line).size(14).color(theme.text))
             });
             column![
-                wet(
+                boxed(
                     theme,
-                    &self.dried[5],
                     column![
                         row![
                             text("Come si usa").size(18).color(theme.text).width(Length::Fill),
@@ -2663,10 +2631,9 @@ impl App {
         };
         // Without room for all, the tabs and the guide matter more.
         let about = (size.width >= 1000.0).then(|| text(about).size(13).color(theme.muted).wrapping(text::Wrapping::None));
-        let header = container(
+        let header = ground(
             row![
-                // The heart is there.
-                Space::new().width(16),
+                iced::widget::image(ICON.clone()).width(28).height(28),
                 text("Cambiavoce").size(22).font(fonts::BOLD).color(theme.text),
                 about,
                 container(Space::new()).width(Length::Fill),
@@ -2675,13 +2642,11 @@ impl App {
             ]
             .spacing(14)
             .align_y(Alignment::Center),
+            theme.stage,
         )
         .padding(Padding { top: 10.0, bottom: 10.0, left: 18.0, right: 18.0 })
         .width(Length::Fill);
-        let blood = blood_vicini::sangue::Look { film: 7.0, drops: 1.8, heart: (25.0, 30.0), size: 36.0, cell: 1.0, ..Default::default() };
-        let header = ground(vein::over(&self.header_blood, blood, header), theme.stage).width(Length::Fill);
         let bar = backcord_iced_kit::style::scrollbar(theme);
-        // Under the last line there's the pool.
         let left = container(main).padding(Padding { top: 20.0, bottom: 26.0, left: 18.0, right: 18.0 }).width(Length::Fill);
         let left = ground(scroll_view(left).style(bar).height(Length::Fill), theme.stage)
             .width(Length::Fill)
@@ -2690,7 +2655,7 @@ impl App {
             column![
                 scroll_view(container(side).padding(Padding { top: 20.0, bottom: 18.0, left: 18.0, right: 18.0 })).style(bar).height(Length::Fill),
                 form::rule(theme),
-                vein::dried(&self.dried[4], (3.5, 0.0), 0.0, container(bottom).padding(Padding { top: 20.0, bottom: 22.0, left: 18.0, right: 18.0 })),
+                container(bottom).padding(Padding { top: 18.0, bottom: 18.0, left: 18.0, right: 18.0 }),
             ],
             theme.panel,
         )
@@ -2698,7 +2663,7 @@ impl App {
         .height(Length::Fill);
         let divider = ground(Space::new(), theme.line).width(1).height(Length::Fill);
         let ink = theme.text;
-        container(column![header, form::rule(theme), vein::dried(&self.dried[2], (0.0, 6.0), 0.0, row![vein::dried(&self.dried[0], (4.0, 0.0), 0.0, left), divider, vein::dried(&self.dried[1], (4.5, 0.0), 0.0, right)].height(Length::Fill))])
+        container(column![header, form::rule(theme), row![left, divider, right].height(Length::Fill)])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| container::Style {

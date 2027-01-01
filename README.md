@@ -45,8 +45,6 @@
   <sub><b>Più veloce o più pulito? Decidi tu.</b> Quattro modalità, e il ritardo sempre sotto gli occhi.</sub>
 </p>
 
-Dalla 0.10.0 è nera e sangue: il cuore batte con il tuo microfono. Sta fermo quando l'app non è in primo piano, o se hai spento le animazioni di Windows.
-
 ## Perché ti piacerà
 
 - **Le voci che hai già**: apre i modelli RVC v1 e v2 (`.pth`) e trova da solo il loro `.index`.
@@ -78,7 +76,7 @@ Servono Rust 1.97 e gli strumenti C++ di Visual Studio 2022.
 cargo build --release
 ```
 
-La ricerca dei vicini per l'index e il sangue della finestra sono scritti in [Blood](https://blood-lang.org) e stanno già compilati in `crates/blood-vicini`: il suo compilatore serve solo per cambiarli (`ricostruisci.ps1`). Senza AVX2 si usano le versioni in Rust.
+La ricerca dei vicini per l'index è scritta in [Blood](https://blood-lang.org) e sta già compilata in `crates/blood-vicini`: il suo compilatore serve solo per cambiarla (`ricostruisci.ps1`). Senza AVX2 si usa quella in Rust.
 
 L'eseguibile è in `target/release/`. Accanto gli servono le cartelle `runtime` e `modelli-base` dello zip.
 

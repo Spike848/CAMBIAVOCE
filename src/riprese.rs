@@ -60,11 +60,8 @@ impl Reel {
         }
         let app = App {
             saved,
-            theme: sanguigno(),
+            theme: rosso(),
             icons: Icons::default(),
-            header_blood: vein::Vein::default(),
-            heart: vein::Vein::default(),
-            dried: Default::default(),
             open: None,
             voices: VOICES.map(str::to_owned).to_vec(),
             inputs: vec!["Microfono (USB Audio)".to_owned()],
@@ -296,8 +293,8 @@ fn quadri() {
         r.app.env = (true, "PyTorch 2.11".to_owned(), true, "PyTorch 2.8".to_owned());
         r.talking = true;
         set(&mut r);
-        // The blood has the time to run.
-        for _ in 0..14 {
+        // The pictures have the time to load.
+        for _ in 0..3 {
             drop(r.ui().snapshot(&r.app.theme.iced()));
             std::thread::sleep(Duration::from_millis(70));
         }
