@@ -24,12 +24,13 @@ use std::time::{Duration, Instant};
 use backcord_iced_kit::{
     controls::{Kind, action, choices, choices_within, slider},
     fonts,
+    widgets::scroll_view,
     form::{self, switch},
     icons::Icons,
     look::Look,
     theme::Theme,
 };
-use iced::widget::{Space, button, column, container, row, scrollable, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Size, Subscription, Task};
 
 /// The blocks offered by name, in ms, and their names.
@@ -490,8 +491,10 @@ struct App {
     /// The blood of the header, and the heart beside the state.
     header_blood: vein::Vein,
     heart: vein::Vein,
-    /// Blood that stays: under the header, on the sidebar, at the bottom.
-    dried: [vein::Vein; 3],
+    /// Blood that stays: under the header, on the sidebar, at the bottom, on
+    /// the voices, on the switch's panel, on the guide and on the box first
+    /// in the page.
+    dried: [vein::Vein; 7],
     open: Option<Drop>,
     voices: Vec<String>,
     inputs: Vec<String>,
@@ -597,6 +600,9 @@ fn sanguigno() -> Theme {
     t.worked_out()
 }
 
+/// The words on what is on right now.
+const LIVE: Color = Color::from_rgb8(0xff, 0x6f, 0x86);
+
 /// A part's title: plain, a little bigger than the text.
 fn section<'a>(theme: &Theme, title: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(title).size(15).color(theme.text).into()
@@ -605,6 +611,33 @@ fn section<'a>(theme: &Theme, title: impl text::IntoFragment<'a>) -> Element<'a,
 /// What something does, under it: small and grey.
 fn hint<'a>(theme: &Theme, words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(words).size(12.5).color(theme.muted).width(Length::Fill).into()
+}
+
+/// A framed box blood has run on.
+fn wet<'a>(theme: &Theme, vein: &'a vein::Vein, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    vein::dried(vein, (4.0, 0.0), 6.0, boxed(theme, body))
+}
+
+/// The heart beside a state, as tall as the room there is: what the page
+/// holds besides takes about `used` of the window's height.
+fn heart<'a>(vein: &'a vein::Vein, window: Size, used: f32) -> Element<'a, Message> {
+    // Beside it the words keep 260: the sidebar, its line, the page's edges
+    // and the gap take 435 of the width.
+    let wide = ((window.width - 435.0 - 260.0 - 16.0) / 0.89 + 6.0) * 1.23 / 0.92;
+    let tall = (window.height - used).min(wide).clamp(92.0, 340.0).floor();
+    // From its tip to the arteries' ends it's 1.23 of its size; under the
+    // tip there's room for a drop to fall.
+    let size = tall * 0.92 / 1.23 - 6.0;
+    let wide = (size * 0.89 + 16.0).ceil();
+    let look = blood_vicini::sangue::Look {
+        film: 0.0,
+        drops: 0.8,
+        heart: (wide / 2.0 + size * 0.012, 7.0 + size * 0.73),
+        size,
+        cell: if tall < 150.0 { 1.0 } else { 2.0 },
+        ..Default::default()
+    };
+    vein::over(vein, look, Space::new().width(wide).height(tall)).into()
 }
 
 /// A framed box.
@@ -744,15 +777,40 @@ fn index_words(chosen: Option<&str>, file: Option<&str>, rate: u8, named: bool, 
     }
 }
 
+/// Whether a tick has something to show: each one draws the whole page
+/// again. Every second it does anyway, for what isn't looked at here.
+fn news() -> bool {
+    static LAST: std::sync::Mutex<Option<(Instant, (i32, bool, u8, u64, u32))>> = std::sync::Mutex::new(None);
+    let level = engine::LEVEL_DB.load(Ordering::Relaxed);
+    let job = addestra::snapshot();
+    let seen = (
+        // Behind another window nobody sees the bar move.
+        if vein::in_front() { level } else { 0 },
+        engine::ON.load(Ordering::Relaxed),
+        engine::STATE.load(Ordering::Relaxed),
+        job.finished,
+        job.progress.map_or(0, f32::to_bits),
+    );
+    let Ok(mut last) = LAST.lock() else { return true };
+    let now = Instant::now();
+    let due = last.as_ref().is_none_or(|(at, was)| *was != seen || now.saturating_duration_since(*at) >= Duration::from_secs(1));
+    if due {
+        *last = Some((now, seen));
+    }
+    due
+}
+
 /// A progress bar: the accent over the sunken ground.
 fn bar<'a>(theme: &Theme, p: f32) -> Element<'a, Message> {
     let done = (p.clamp(0.0, 1.0) * 1000.0).round() as u16;
-    let (accent, ground) = (theme.accent, theme.field);
+    // Dark where it comes from, fresh where it gets to.
+    let blood = iced::gradient::Linear::new(iced::Degrees(90.0)).add_stop(0.0, theme.reply_spine).add_stop(1.0, theme.accent_hover);
+    let ground = theme.field;
     let fill = container(Space::new())
         .width(Length::FillPortion(done.max(1)))
         .height(8)
         .style(move |_| container::Style {
-            background: Some(accent.into()),
+            background: Some(iced::Background::Gradient(blood.into())),
             border: Border::default().rounded(4),
             ..container::Style::default()
         });
@@ -1635,7 +1693,7 @@ impl App {
     }
 
     fn training_view<'a>(&'a self, look: Look<'a>) -> (Element<'a, Message>, Element<'a, Message>, Element<'a, Message>) {
-        let theme = look.theme;
+        let (theme, window) = (look.theme, look.window);
         let s = &self.saved;
         let job = addestra::snapshot();
         let ready = self.env.0;
@@ -1660,16 +1718,17 @@ impl App {
                     }
                 ),
                 row![
-                    action(theme, if bea_engine { "Reinstalla Beatrice" } else { "Reinstalla l'ambiente" }, Kind::Ghost, free.then_some(setup)).small(),
-                    action(theme, "Apri cartella addestramento", Kind::Ghost, Some(Message::OpenPath(addestra::root()))).small(),
+                    action(theme, if bea_engine { "Reinstalla Beatrice" } else { "Reinstalla l'ambiente" }, Kind::Plain, free.then_some(setup)).small(),
+                    action(theme, "Apri cartella addestramento", Kind::Plain, Some(Message::OpenPath(addestra::root()))).small(),
                 ]
-                .spacing(6),
+                .spacing(8),
             ]
-            .spacing(4)
+            .spacing(8)
             .into()
         } else {
-            boxed(
+            wet(
                 theme,
+                &self.dried[6],
                 column![
                     section(theme, "1 · Preparazione (una volta sola)"),
                     text("Prima di addestrare va preparato l'ambiente").size(17).color(theme.text),
@@ -1849,7 +1908,7 @@ impl App {
         let settings = form::group(rows);
 
         let can = free && self.job(true).is_some();
-        let mut progress: Vec<Element<'_, Message>> = vec![section(theme, "Avanzamento")];
+        let mut progress: Vec<Element<'_, Message>> = Vec::new();
         if let Some(guard) = addestra::gpu_guard() {
             progress.push(boxed(theme, text(guard).size(14).font(fonts::BOLD).color(theme.text).width(Length::Fill)));
         }
@@ -1871,7 +1930,7 @@ impl App {
             progress.push(boxed(
                 theme,
                 column![
-                    text("Non è andato a buon fine").size(18).color(theme.text),
+                    text("Non è andato a buon fine").size(18).color(theme.danger_text),
                     hint(theme, job.detail.clone()),
                     hint(
                         theme,
@@ -1904,7 +1963,7 @@ impl App {
             );
         }
         if !job.what.is_empty() && job.busy {
-            progress.push(text(job.what.clone()).size(17).color(theme.text).into());
+            progress.push(text(job.what.clone()).size(22).color(LIVE).into());
             if let Some(p) = job.progress {
                 progress.push(bar(theme, p));
             }
@@ -1912,6 +1971,16 @@ impl App {
                 progress.push(hint(theme, job.detail.clone()));
             }
         }
+        // The heart is beside what it's doing; the log, when there's one, takes
+        // the room.
+        let used = if job.log.is_empty() { if env_ready { 560.0 } else { 660.0 } } else { window.height };
+        let mut progress = vec![
+            section(theme, "Avanzamento"),
+            row![heart(&self.heart, window, if self.guide { window.height } else { used }), form::group(progress)]
+                .spacing(18)
+                .align_y(Alignment::Center)
+                .into(),
+        ];
         if !job.log.is_empty() {
             let lines = job.log.iter().rev().take(18).rev().fold(column![].spacing(2), |c, line| {
                 c.push(text(line.clone()).size(12).color(theme.muted))
@@ -1923,10 +1992,10 @@ impl App {
         let saves = if bea { addestra::experiment(&format!("{name}-beatrice")).join("uscita") } else { addestra::experiment(&name).join("pesi") };
         progress.push(
             row![
-                action(theme, "Apri i salvataggi", Kind::Ghost, Some(Message::OpenPath(saves))).small(),
-                action(theme, "Apri il registro", Kind::Ghost, Some(Message::OpenPath(addestra::root().join("registro.txt")))).small(),
+                action(theme, "Apri i salvataggi", Kind::Plain, Some(Message::OpenPath(saves))).small(),
+                action(theme, "Apri il registro", Kind::Plain, Some(Message::OpenPath(addestra::root().join("registro.txt")))).small(),
             ]
-            .spacing(6)
+            .spacing(8)
             .into(),
         );
         let main = column![environment, form::rule(theme), data, form::rule(theme), form::group(progress)].spacing(18);
@@ -1970,7 +2039,7 @@ impl App {
                 .into(),
             ];
             if !bea {
-                parts.push(action(theme, "Crea solo l'index", Kind::Ghost, can.then_some(Message::Train(false))).small().into());
+                parts.push(action(theme, "Crea solo l'index", Kind::Plain, can.then_some(Message::Train(false))).wide(32.0).into());
             }
             column(parts).spacing(8).into()
         };
@@ -1978,11 +2047,11 @@ impl App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick)
+        iced::time::every(Duration::from_millis(250)).filter_map(|_| news().then_some(Message::Tick))
     }
 
     fn live_view<'a>(&'a self, look: Look<'a>) -> (Element<'a, Message>, Element<'a, Message>, Element<'a, Message>) {
-        let theme = look.theme;
+        let (theme, window) = (look.theme, look.window);
         let s = &self.saved;
         let dropdown = |drop: Drop, options: Vec<String>, current: Option<usize>| {
             let shown = options.clone();
@@ -2060,7 +2129,7 @@ impl App {
                 Some(n) => (n.to_owned(), "Beatrice · sul processore"),
                 None => (v.trim_end_matches(".pth").trim_end_matches(".PTH").to_owned(), "RVC"),
             };
-            let (picked, lit, ink, quiet) = (theme.active, theme.raised, theme.text, theme.muted);
+            let (picked, lit, ink, quiet, lip) = (theme.active, theme.raised, theme.text, theme.muted, theme.accent);
             list = list.push(
                 button(
                     row![
@@ -2085,14 +2154,15 @@ impl App {
                         .into(),
                     ),
                     text_color: ink,
-                    border: Border::default().rounded(5),
+                    border: Border { color: if chosen { lip } else { Color::TRANSPARENT }, width: 1.0, radius: 5.0.into() },
                     ..button::Style::default()
                 }),
             );
         }
         let voices: Element<'_, Message> = if self.voices.is_empty() {
-            boxed(
+            wet(
                 theme,
+                &self.dried[3],
                 column![
                     text("Nessuna voce, per ora").size(17).color(theme.text),
                     hint(theme, "Aggiungi un file .pth (con il suo .index, se c'è) con «Aggiungi voce…», oppure addestrane una nella scheda «Addestra una voce»."),
@@ -2101,7 +2171,7 @@ impl App {
                 .align_x(Alignment::Center),
             )
         } else {
-            boxed(theme, list)
+            wet(theme, &self.dried[3], list)
         };
         let index = self.index_path();
         // Once loaded, the engine's line on the voice says whether it took
@@ -2124,18 +2194,12 @@ impl App {
                 .push(action(theme, "Senza", Kind::Ghost, Some(Message::NoIndex)).small());
         }
         let level = engine::LEVEL_DB.load(Ordering::Relaxed);
-        // It beats with the voice.
-        let heart = blood_vicini::sangue::Look { film: 0.0, drops: 0.6, heart: (42.0, 47.0), size: 60.0, cell: 1.0, ..Default::default() };
-        let mut state = vec![
-            section(theme, "Stato"),
-            row![
-                vein::over(&self.heart, heart, Space::new().width(84).height(84)),
-                column![text(headline).size(22).color(theme.text), hint(theme, detail)].spacing(6).width(Length::Fill),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .into(),
-        ];
+        let ink = match engine::state() {
+            engine::State::Failed => theme.danger_text,
+            engine::State::Ready if s.on => LIVE,
+            _ => theme.text,
+        };
+        let mut state = vec![text(headline).size(24).color(ink).into(), hint(theme, detail)];
         if s.advanced && s.on && engine::state() == engine::State::Ready {
             state.push(hint(theme, self.dropouts.words(Instant::now())));
         }
@@ -2170,9 +2234,9 @@ impl App {
         }
         state.push(
             row![
-                text("Microfono").size(13).color(theme.secondary).width(90),
+                text("Microfono").size(13).color(theme.secondary),
                 container(bar(theme, (level as f32 + 60.0) / 60.0)).width(Length::Fill),
-                text(format!("{level} dB")).size(13).color(theme.secondary).width(60),
+                text(format!("{level} dB")).size(13).color(theme.secondary).width(54).align_x(Alignment::End),
             ]
             .spacing(10)
             .align_y(Alignment::Center)
@@ -2181,6 +2245,17 @@ impl App {
         if level < -70 {
             state.push(hint(theme, "Parla: la barra del microfono deve muoversi. Se resta ferma, a destra scegli un altro microfono."));
         }
+        // It beats with the voice, beside its state. The page's other parts:
+        // the header, the titles and buttons, then the voices.
+        let list = if self.voices.is_empty() { 74.0 } else { 26.0 + 37.0 * self.voices.len() as f32 };
+        let crowded = self.guide || (!s.first_run_done && (self.first_run || s.output.is_none()));
+        let state = column![
+            section(theme, "Stato"),
+            row![heart(&self.heart, window, if crowded { window.height } else { 300.0 + list }), form::group(state)]
+                .spacing(18)
+                .align_y(Alignment::Center),
+        ]
+        .spacing(8);
         let mut top: Vec<Element<'_, Message>> = Vec::new();
         if !s.first_run_done && (self.first_run || s.output.is_none()) {
             let line = |state: &'static str, ink: Color, title: &'static str| -> Element<'_, Message> {
@@ -2245,24 +2320,30 @@ impl App {
                     discord_hint(s.output.as_deref(), &self.outputs, &self.inputs)
                 ),
             ));
-            top.push(boxed(theme, column(parts).spacing(6)));
+            top.push(wet(theme, &self.dried[6], column(parts).spacing(6)));
         }
+        let adding = row![
+            action(theme, "Aggiungi voce…", Kind::Plain, (!self.copying).then_some(Message::AddVoice)).small(),
+            action(theme, "Aggiungi voce Beatrice…", Kind::Plain, (!self.copying).then_some(Message::AddBeatrice)).small(),
+            action(theme, "Apri cartella voci", Kind::Plain, Some(Message::OpenFolder)).small(),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let again = action(theme, "Aggiorna", Kind::Ghost, Some(Message::Refresh)).small();
+        // In a narrow window they go on a second line.
+        let buttons: Element<'_, Message> = if window.width < 980.0 {
+            adding.push(again).wrap().into()
+        } else {
+            adding.push(Space::new().width(Length::Fill)).push(again).into()
+        };
         let main = column(top).push(column![
             section(theme, "1 · Scegli la voce"),
-            row![
-                action(theme, "Aggiungi voce…", Kind::Plain, (!self.copying).then_some(Message::AddVoice)).small(),
-                action(theme, "Aggiungi voce Beatrice…", Kind::Plain, (!self.copying).then_some(Message::AddBeatrice)).small(),
-                action(theme, "Apri cartella voci", Kind::Plain, Some(Message::OpenFolder)).small(),
-                container(Space::new()).width(Length::Fill),
-                action(theme, "Aggiorna", Kind::Ghost, Some(Message::Refresh)).small(),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
+            buttons,
             voices,
-            index_row,
-            form::rule(theme),
-            form::group(state),
         ]
+        .push(voice_index.map(|_| index_row))
+        .push(form::rule(theme))
+        .push(state)
         .spacing(14))
         .spacing(14);
         // A device chosen before and not found now is shown as such, last,
@@ -2306,7 +2387,7 @@ impl App {
         let mode = MODES.iter().position(|&m| m == s.block).unwrap_or(usize::MAX);
         let delay = form::group([
             section(theme, "Ritardo"),
-            choices_within(theme, &MODE_NAMES, mode, 340.0, Message::Mode),
+            choices_within(theme, &MODE_NAMES, mode, 344.0, Message::Mode),
             hint(
                 theme,
                 if bea_live {
@@ -2554,8 +2635,9 @@ impl App {
                 c.push(text(line).size(14).color(theme.text))
             });
             column![
-                boxed(
+                wet(
                     theme,
+                    &self.dried[5],
                     column![
                         row![
                             text("Come si usa").size(18).color(theme.text).width(Length::Fill),
@@ -2574,19 +2656,19 @@ impl App {
             main
         };
         let help = action(theme, if self.guide { "Nascondi la guida" } else { "Come si usa?" }, Kind::Ghost, Some(Message::Guide(!self.guide))).small();
+        let about = if training {
+            "insegna una voce nuova dalle tue registrazioni"
+        } else {
+            "cambia la tua voce in tempo reale, per Discord e i giochi"
+        };
+        // Without room for all, the tabs and the guide matter more.
+        let about = (size.width >= 1000.0).then(|| text(about).size(13).color(theme.muted).wrapping(text::Wrapping::None));
         let header = container(
             row![
                 // The heart is there.
                 Space::new().width(16),
                 text("Cambiavoce").size(22).font(fonts::BOLD).color(theme.text),
-                text(if training {
-                    "insegna una voce nuova dalle tue registrazioni"
-                } else {
-                    "cambia la tua voce in tempo reale, per Discord e i giochi"
-                })
-                .size(13)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
+                about,
                 container(Space::new()).width(Length::Fill),
                 container(choices_within(theme, &["Dal vivo", "Addestra una voce"], usize::from(s.tab.min(1)), 280.0, Message::Tab)).width(280),
                 help,
@@ -2598,14 +2680,17 @@ impl App {
         .width(Length::Fill);
         let blood = blood_vicini::sangue::Look { film: 7.0, drops: 1.8, heart: (25.0, 30.0), size: 36.0, cell: 1.0, ..Default::default() };
         let header = ground(vein::over(&self.header_blood, blood, header), theme.stage).width(Length::Fill);
-        let left = ground(scrollable(container(main).padding(18).width(Length::Fill)).height(Length::Fill), theme.stage)
+        let bar = backcord_iced_kit::style::scrollbar(theme);
+        // Under the last line there's the pool.
+        let left = container(main).padding(Padding { top: 20.0, bottom: 26.0, left: 18.0, right: 18.0 }).width(Length::Fill);
+        let left = ground(scroll_view(left).style(bar).height(Length::Fill), theme.stage)
             .width(Length::Fill)
             .height(Length::Fill);
         let right = ground(
             column![
-                scrollable(container(side).padding(Padding { top: 16.0, bottom: 16.0, left: 16.0, right: 18.0 })).height(Length::Fill),
+                scroll_view(container(side).padding(Padding { top: 20.0, bottom: 18.0, left: 18.0, right: 18.0 })).style(bar).height(Length::Fill),
                 form::rule(theme),
-                container(bottom).padding(16),
+                vein::dried(&self.dried[4], (3.5, 0.0), 0.0, container(bottom).padding(Padding { top: 20.0, bottom: 22.0, left: 18.0, right: 18.0 })),
             ],
             theme.panel,
         )
@@ -2613,7 +2698,7 @@ impl App {
         .height(Length::Fill);
         let divider = ground(Space::new(), theme.line).width(1).height(Length::Fill);
         let ink = theme.text;
-        container(column![header, form::rule(theme), vein::dried(&self.dried[2], 0.0, 6.0, row![vein::dried(&self.dried[0], 4.0, 0.0, left), divider, vein::dried(&self.dried[1], 4.5, 0.0, right)].height(Length::Fill))])
+        container(column![header, form::rule(theme), vein::dried(&self.dried[2], (0.0, 6.0), 0.0, row![vein::dried(&self.dried[0], (4.0, 0.0), 0.0, left), divider, vein::dried(&self.dried[1], (4.5, 0.0), 0.0, right)].height(Length::Fill))])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| container::Style {
@@ -2847,6 +2932,7 @@ fn main() -> iced::Result {
     .default_font(fonts::REGULAR)
     .window(iced::window::Settings {
         size: Size::new(1180.0, 820.0),
+        min_size: Some(Size::new(780.0, 520.0)),
         icon: iced::window::icon::from_rgba(include_bytes!("../assets/icona-64.rgba").to_vec(), 64, 64).ok(),
         ..Default::default()
     })

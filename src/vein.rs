@@ -5,7 +5,7 @@
 //! with Windows's animations off.
 
 use std::cell::RefCell;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use backcord_iced_kit::widgets::{At, Hooks, Inner, Renderer, Wrap};
@@ -22,6 +22,13 @@ const REST: Duration = Duration::from_secs(25);
 /// Cells across and down: a picture costs by its area here, and most of what
 /// moves is a thin film at the top.
 const PIECE: (usize, usize) = (128, 16);
+
+/// The window is in front.
+static FRONT: AtomicBool = AtomicBool::new(true);
+
+pub fn in_front() -> bool {
+    FRONT.load(Ordering::Relaxed)
+}
 
 /// One area, kept by the app: the view is made anew at each message.
 pub struct Vein(RefCell<Kept>);
@@ -90,18 +97,19 @@ impl Kept {
 /// `child` over an area of blood. What the heart is over is left empty by
 /// the child.
 pub fn over<'a, M: 'a>(vein: &'a Vein, look: Look, child: impl Into<Element<'a, M, iced::Theme, Renderer>>) -> Element<'a, M, iced::Theme, Renderer> {
-    Wrap::new(child, Under { vein, look, place: Place::Whole }).into()
+    Wrap::new(child, Under { vein, look, place: Place::Whole, corner: 0.0 }).into()
 }
 
-/// `child` over blood that ran there and stays: hanging from its top edge,
-/// or a pool at its bottom. Painted once.
-pub fn dried<'a, M: 'a>(vein: &'a Vein, film: f32, pool: f32, child: impl Into<Element<'a, M, iced::Theme, Renderer>>) -> Element<'a, M, iced::Theme, Renderer> {
+/// `child` with blood that ran there and stays: hanging from its top edge,
+/// or a pool at its bottom, round as its corners. It lies over the child, so
+/// what scrolls goes behind it and is never written on it. Painted once.
+pub fn dried<'a, M: 'a>(vein: &'a Vein, (film, pool): (f32, f32), corner: f32, child: impl Into<Element<'a, M, iced::Theme, Renderer>>) -> Element<'a, M, iced::Theme, Renderer> {
     let look = Look { film, pool, drops: 0.0, cell: 1.0, ..Look::default() };
     let place = if film > 0.0 { Place::Top(film * 6.5 + 2.0) } else { Place::Bottom(pool * 2.0 + 2.0) };
-    Wrap::new(child, Under { vein, look, place }).into()
+    Wrap::new(child, Under { vein, look, place, corner }).into()
 }
 
-/// How much of the child has blood under it; only the whole is alive.
+/// How much of the child has blood; only the whole is alive, and under it.
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
     Whole,
@@ -113,6 +121,7 @@ struct Under<'a> {
     vein: &'a Vein,
     look: Look,
     place: Place,
+    corner: f32,
 }
 
 impl<M> Hooks<M> for Under<'_> {
@@ -131,9 +140,13 @@ impl<M> Hooks<M> for Under<'_> {
                     shell.request_redraw_at(*now + wait);
                 }
             }
-            Event::Window(window::Event::Unfocused) => kept.front = false,
+            Event::Window(window::Event::Unfocused) => {
+                kept.front = false;
+                FRONT.store(false, Ordering::Relaxed);
+            }
             Event::Window(window::Event::Focused) => {
                 (kept.front, kept.motion, kept.touched) = (true, animations(), now);
+                FRONT.store(true, Ordering::Relaxed);
                 shell.request_redraw();
             }
             Event::Mouse(_) | Event::Keyboard(_) => {
@@ -152,8 +165,14 @@ impl<M> Hooks<M> for Under<'_> {
     }
 
     fn draw(&self, _: &Self::State, renderer: &mut Renderer, at: At, child: &mut dyn FnMut(&mut Renderer)) {
-        self.paint(renderer, at);
-        child(renderer);
+        if self.place == Place::Whole {
+            self.paint(renderer, at);
+            // In a layer of its own: inside one, pictures go over the words.
+            renderer.with_layer(at.bounds, |renderer| child(renderer));
+        } else {
+            child(renderer);
+            self.paint(renderer, at);
+        }
     }
 }
 
@@ -188,6 +207,7 @@ impl Under<'_> {
         let fresh = kept.of != (width, height);
         kept.of = (width, height);
         let (cells, changed) = kept.blood.cells();
+        let times = self.look.cell.max(1.0) as usize;
         let places = || (0..height).step_by(PIECE.1).flat_map(move |y| (0..width).step_by(PIECE.0).map(move |x| (x, y)));
         for (n, (x, y)) in places().enumerate() {
             let (right, bottom) = ((x + PIECE.0).min(width), (y + PIECE.1).min(height));
@@ -199,10 +219,34 @@ impl Under<'_> {
                 continue;
             }
             // 0xAARRGGBB is B, G, R, A in memory; every cell is full or empty.
-            let lines = cells.chunks_exact(width).take(bottom).skip(y);
-            let mut pixels: Vec<u8> = lines.flat_map(|line| &line[x..right]).flat_map(|c| c.to_le_bytes()).collect();
+            // Row by row: a byte at a time it cost more than painting them.
+            // And as big as on screen: the renderer copies what it needn't
+            // scale.
+            let side = (right - x) * times * 4;
+            let mut pixels = vec![0; side * (bottom - y) * times];
+            for ((line, out), y) in cells.chunks_exact(width).skip(y).zip(pixels.chunks_exact_mut(side * times)).zip(y..) {
+                let (first, others) = out.split_at_mut(side);
+                for (cell, out) in line[x..right].iter().zip(first.chunks_exact_mut(times * 4)) {
+                    for out in out.chunks_exact_mut(4) {
+                        out.copy_from_slice(&cell.to_le_bytes());
+                    }
+                }
+                let edge = if matches!(self.place, Place::Bottom(_)) { height - 1 - y } else { y };
+                let down = self.corner - edge as f32 - 0.5;
+                if down > 0.0 {
+                    let cut = self.corner - (self.corner * self.corner - down * down).max(0.0).sqrt();
+                    for (x, out) in (x..right).zip(first.chunks_exact_mut(times * 4)) {
+                        if (x as f32 + 0.5) < cut || (width - x) as f32 - 0.5 < cut {
+                            out.fill(0);
+                        }
+                    }
+                }
+                for other in others.chunks_exact_mut(side) {
+                    other.copy_from_slice(first);
+                }
+            }
             backcord_iced_kit::canvas::finish(&mut pixels);
-            let handle = Handle::from_rgba((right - x) as u32, (bottom - y) as u32, pixels);
+            let handle = Handle::from_rgba(((right - x) * times) as u32, ((bottom - y) * times) as u32, pixels);
             if n < kept.pieces.len() {
                 kept.pieces[n] = handle;
             } else {

@@ -282,3 +282,86 @@ fn addestra() {
     });
     r.hold(40);
 }
+
+/// Every page and state, one picture each: to look at the design.
+#[test]
+#[ignore = "draws every page and state"]
+fn quadri() {
+    let shoot = |name: &str, size: (f32, f32), set: &dyn Fn(&mut Reel)| {
+        let mut r = Reel::new(&format!("quadri/{name}"), Size::new(size.0, size.1));
+        engine::ERROR.lock().unwrap().clear();
+        engine::set_note(engine::NOTE_DEVICES, "");
+        r.app.env = (true, "PyTorch 2.11".to_owned(), true, "PyTorch 2.8".to_owned());
+        r.talking = true;
+        set(&mut r);
+        // The blood has the time to run.
+        for _ in 0..14 {
+            drop(r.ui().snapshot(&r.app.theme.iced()));
+            std::thread::sleep(Duration::from_millis(70));
+        }
+        r.n = 7;
+        r.frame(false);
+    };
+    let (usual, small, wide) = ((1180.0, 820.0), (820.0, 600.0), (1700.0, 1000.0));
+    let on = |r: &mut Reel| r.app.saved.on = true;
+    let train = |r: &mut Reel| {
+        r.app.saved.tab = 1;
+        r.app.saved.train_name = "Capitano".to_owned();
+        r.app.saved.train_dir = Some("D:\\Registrazioni\\Capitano".to_owned());
+    };
+    let busy = |r: &mut Reel| {
+        train(r);
+        addestra::pose(|s| {
+            s.busy = true;
+            s.what = "Addestro".to_owned();
+            s.progress = Some(0.42);
+            s.detail = "epoca 12 di 30 · passo 1 di 2 · mel 17.2 · mancano circa 9 minuti".to_owned();
+            s.log = include_str!("registro_prova.txt").lines().take(12).map(str::to_owned).collect();
+        });
+    };
+    shoot("acceso", usual, &on);
+    shoot("spento", usual, &|_| {});
+    shoot("errore", usual, &|r| {
+        r.app.saved.on = true;
+        engine::STATE.store(3, Ordering::SeqCst);
+        *engine::ERROR.lock().unwrap() = "Il file della voce è rovinato.".to_owned();
+        engine::set_note(engine::NOTE_DEVICES, "Il microfono scelto non si trova.");
+    });
+    shoot("carico", usual, &|_| engine::STATE.store(1, Ordering::SeqCst));
+    shoot("prima", usual, &|r| {
+        (r.app.first_run, r.app.saved.first_run_done, r.app.saved.output, r.app.mic_seen) = (true, false, None, true);
+    });
+    shoot("vuoto", usual, &|r| {
+        (r.app.voices, r.app.saved.voice) = (Vec::new(), None);
+        engine::STATE.store(0, Ordering::SeqCst);
+    });
+    shoot("guida", usual, &|r| r.app.guide = true);
+    shoot("tendina", usual, &|r| r.app.open = Some(Drop::Output));
+    shoot("avanzate", usual, &|r| {
+        (r.app.saved.on, r.app.saved.advanced, r.app.saved.own.eq_on, r.scroll) = (true, true, true, 620.0);
+    });
+    shoot("piccola", small, &on);
+    shoot("stretta", (780.0, 820.0), &on);
+    shoot("larga", wide, &on);
+    shoot("addestra", usual, &train);
+    shoot("addestra-prepara", usual, &|r| {
+        r.app.saved.tab = 1;
+        r.app.env = (false, String::new(), false, String::new());
+    });
+    shoot("addestra-corre", usual, &busy);
+    shoot("addestra-corre-giu", usual, &|r| {
+        busy(r);
+        r.scroll_left = 500.0;
+    });
+    shoot("addestra-finito", usual, &|r| {
+        train(r);
+        r.scroll_left = 300.0;
+        addestra::pose(|s| (s.what, s.voice) = ("Finito".to_owned(), Some("Capitano.pth".to_owned())));
+    });
+    shoot("addestra-fallito", usual, &|r| {
+        train(r);
+        r.scroll_left = 300.0;
+        addestra::pose(|s| (s.what, s.failed, s.detail) = ("Addestro".to_owned(), true, "Memoria della scheda video finita.".to_owned()));
+    });
+    shoot("addestra-piccola", small, &busy);
+}

@@ -515,19 +515,16 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
                     Icon::ChevronDown
                 },
                 16,
-                if enabled {
-                    theme.secondary
-                } else {
-                    theme.faint
-                },
+                if enabled { theme.link } else { theme.faint },
             )
         ]
         .spacing(8)
         .align_y(Alignment::Center);
+        // A field's ground: the active one says what's chosen among others.
         let (ground, lit, edge, accent) = (
-            theme.active,
-            crate::theme::mix(theme.overlay, theme.active, 0.04),
-            theme.wash(0.06),
+            theme.field,
+            theme.hover,
+            theme.outline_field,
             theme.accent,
         );
         let open = self.open;

@@ -319,6 +319,27 @@ mod tests {
     }
 
     #[test]
+    fn what_changed_with_a_pool_is_in_the_boxes_and_little() {
+        let mut v = Vein::default();
+        v.set((480.0, 240.0), Look { film: 8.0, drops: 1.0, heart: (240.0, 110.0), size: 70.0, pool: 10.0, cell: 1.0, ..Look::default() });
+        let mut before = v.cells().0.to_vec();
+        let (w, h) = v.size();
+        let mut touched = 0;
+        for _ in 0..200 {
+            v.step(0.05, 0.0, None);
+            let (now, boxes) = v.cells();
+            assert!(boxes.len() <= w.div_ceil(64));
+            let inside = |x: usize, y: usize| boxes.iter().any(|[l, t, r, d]| (*l as usize..*r as usize).contains(&x) && (*t as usize..*d as usize).contains(&y));
+            for (at, _) in before.iter().zip(now).enumerate().filter(|(_, (a, b))| a != b) {
+                assert!(inside(at % w, at / w), "{},{}", at % w, at / w);
+            }
+            touched += (0..w * h).filter(|at| inside(at % w, at / w)).count();
+            before = now.to_vec();
+        }
+        assert!(touched < 200 * w * h / 2, "{touched}");
+    }
+
+    #[test]
     fn the_heart_is_no_playing_card() {
         // Vessels stand above it on both sides, and its tip points to the right.
         let mut v = Vein::default();
